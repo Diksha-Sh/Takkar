@@ -1,0 +1,6 @@
+streamlit
+pydantic
+pandas
+pytest
+python-dotenv
+z3-solver
