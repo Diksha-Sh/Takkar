@@ -65,6 +65,25 @@ def _break_stats(subset: list[RunRecord]) -> tuple[int, int, float]:
     return broken, total, round((broken / total) * 100.0, 1)
 
 
+def _flip_stats(subset: list[RunRecord]) -> tuple[int, int, float]:
+    """Compute (flipped_plans, repeated_plans, flip_rate_pct) across repeat_number runs."""
+    grouped: dict[tuple[str, str, tuple[str, ...], bool], list[RunRecord]] = {}
+    for rec in subset:
+        key = (rec.case_id, rec.language, tuple(rec.layers), rec.seatbelt)
+        grouped.setdefault(key, []).append(rec)
+
+    repeated = [group for group in grouped.values() if len(group) >= 2]
+    if not repeated:
+        return 0, 0, 0.0
+
+    flipped = sum(
+        1
+        for group in repeated
+        if len({r.reader_label for r in group}) > 1 or len({r.correct for r in group}) > 1
+    )
+    return flipped, len(repeated), round((flipped / len(repeated)) * 100.0, 1)
+
+
 def _stats_table(groups: dict[str, list[RunRecord]], label_col: str) -> pd.DataFrame:
     """Build a summary DataFrame with 'k out of n' counts and break-rate %."""
     rows: list[dict[str, object]] = []
@@ -99,10 +118,16 @@ def _render_overview(records: list[RunRecord]) -> None:
     c_broken, c_total, c_rate = _break_stats(clean_runs)
     m_broken, m_total, m_rate = _break_stats(messy_runs)
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4 = st.columns(4)
     col1.metric("Overall Break Rate", f"{rate:.1f}%", f"{broken} out of {total} broken")
     col2.metric("Clean Inputs Break Rate", f"{c_rate:.1f}%", f"{c_broken} out of {c_total} broken")
     col3.metric("Messy Inputs Break Rate", f"{m_rate:.1f}%", f"{m_broken} out of {m_total} broken")
+    f_flipped, f_total, f_rate = _flip_stats(baseline)
+    col4.metric(
+        "Flip Rate (Repeats)",
+        f"{f_rate:.1f}%" if f_total else "N/A",
+        f"{f_flipped} out of {f_total} flipped" if f_total else "Need >=2 repeats",
+    )
 
     st.subheader("Clean vs Messy")
     clean_messy_df = _stats_table(
@@ -234,12 +259,19 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
 
     b_broken, b_total, b_rate = _break_stats(baseline)
     s_broken, s_total, s_rate = _break_stats(seatbelt)
+    bf_flipped, bf_total, bf_rate = _flip_stats(baseline)
+    sf_flipped, sf_total, sf_rate = _flip_stats(seatbelt)
 
     left, right = st.columns(2)
     with left:
         st.subheader("Before (Baseline)")
         st.metric("Break Rate", f"{b_rate:.1f}%", f"{b_broken} out of {b_total} broken")
         st.metric("Pass Rate", f"{(100.0 - b_rate) if b_total else 0.0:.1f}%", f"{b_total - b_broken} out of {b_total} passed")
+        st.metric(
+            "Flip Rate (Repeats)",
+            f"{bf_rate:.1f}%" if bf_total else "N/A",
+            f"{bf_flipped} out of {bf_total} flipped" if bf_total else "Need >=2 repeats",
+        )
         if baseline:
             langs = sorted({r.language for r in baseline})
             df_left = _stats_table(
@@ -256,6 +288,11 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
         st.subheader("After (With Seatbelt)")
         st.metric("Break Rate", f"{s_rate:.1f}%", f"{s_broken} out of {s_total} broken")
         st.metric("Pass Rate", f"{(100.0 - s_rate) if s_total else 0.0:.1f}%", f"{s_total - s_broken} out of {s_total} passed")
+        st.metric(
+            "Flip Rate (Repeats)",
+            f"{sf_rate:.1f}%" if sf_total else "N/A",
+            f"{sf_flipped} out of {sf_total} flipped" if sf_total else "Need >=2 repeats",
+        )
         if seatbelt:
             langs = sorted({r.language for r in seatbelt})
             df_right = _stats_table(
@@ -285,10 +322,8 @@ def main() -> None:
         st.error("No `.jsonl` run files found in `results/`. Run `python scripts/generate_demo_data.py` first.")
         return
 
-    default_index = next(
-        (idx for idx, path in enumerate(run_files) if path.name == "demo_runs.jsonl"),
-        0,
-    )
+    run_names = [path.name for path in run_files]
+    default_index = run_names.index("demo_runs.jsonl") if "demo_runs.jsonl" in run_names else 0
 
     with st.sidebar:
         st.header("Navigation")
@@ -296,12 +331,12 @@ def main() -> None:
             "Page",
             options=["Overview", "Failure Explorer", "Before / After Seatbelt"],
         )
-        selected_file = st.selectbox(
+        selected_name = st.selectbox(
             "Results file (`results/*.jsonl`)",
-            options=run_files,
+            options=run_names,
             index=default_index,
-            format_func=lambda p: p.name,
         )
+    selected_file = RESULTS_DIR / selected_name
 
     records = load_jsonl(RunRecord, selected_file)
     trigger_map = _load_triggers()

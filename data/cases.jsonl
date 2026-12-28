@@ -1,0 +1,4 @@
+{"id":"APY-001","scheme":"APY","known_facts":{"age":18,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"APY-002","scheme":"APY","known_facts":{"age":40,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"APY-003","scheme":"APY","known_facts":{"age":25,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"APY-004","scheme":"APY","known_facts":{"age":32,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}

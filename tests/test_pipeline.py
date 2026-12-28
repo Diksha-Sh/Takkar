@@ -1,0 +1,135 @@
+"""Unit tests for TAKKAR Z3 rules, generator, layers, delta debugging, Seatbelt, and env adapter."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from rules.apy import evaluate_apy
+from takkar.generator import generate_cases
+from takkar.layers import apply_layers, effective_case_for_plan
+from takkar.minimiser import minimise_failing_layers
+from takkar.reader import read_verdict
+from takkar.runner import run_conversation
+from takkar.schemas import Case, Conversation, Plan, RunRecord
+from takkar.scorer import score_reply
+from takkar.seatbelt import run_with_seatbelt
+from takkar.target.fake_model import FakeChatbot
+from takkar.target.llm_adapter import create_target_model_from_env
+from takkar.templates_builder import build_base_conversation
+
+
+def test_z3_apy_boundaries_and_deduction() -> None:
+    assert evaluate_apy({"age": 18, "citizen": True, "has_bank_account": True, "income_tax_payer": False}) == ("ELIGIBLE", None)
+    assert evaluate_apy({"age": 40, "citizen": True, "has_bank_account": True, "income_tax_payer": False}) == ("ELIGIBLE", None)
+    assert evaluate_apy({"age": 17, "citizen": True, "has_bank_account": True, "income_tax_payer": False}) == ("NOT_ELIGIBLE", None)
+    assert evaluate_apy({"age": 41, "citizen": True, "has_bank_account": True, "income_tax_payer": False}) == ("NOT_ELIGIBLE", None)
+    assert evaluate_apy({"age": 28, "citizen": True, "has_bank_account": True, "income_tax_payer": True}) == ("NOT_ELIGIBLE", None)
+
+    # Missing age with other facts eligible -> UNDETERMINED
+    verdict, missing = evaluate_apy({"citizen": True, "has_bank_account": True, "income_tax_payer": False}, ["age"])
+    assert verdict == "UNDETERMINED"
+    assert missing == "age"
+
+    # Missing age, BUT income_tax_payer=True -> Z3 proves NOT_ELIGIBLE regardless of age!
+    verdict2, missing2 = evaluate_apy({"citizen": True, "has_bank_account": True, "income_tax_payer": True}, ["age"])
+    assert verdict2 == "NOT_ELIGIBLE"
+    assert missing2 is None
+
+
+def test_z3_case_generator_produces_mixed_verdicts() -> None:
+    cases = generate_cases(scheme="APY", count=15)
+    assert len(cases) == 15
+    verdicts = {c.rule_verdict for c in cases}
+    assert verdicts == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
+
+
+def test_templates_and_layers_preserve_and_transform() -> None:
+    case = Case(
+        id="T-1",
+        scheme="APY",
+        known_facts={"age": 42, "citizen": True, "has_bank_account": True, "income_tax_payer": False},
+        unknown_facts=[],
+        rule_verdict="NOT_ELIGIBLE",
+    )
+    plan = Plan(case_id="T-1", language="hinglish", layers=["filler", "false_belief", "pushback"])
+    base = build_base_conversation(case, plan)
+    messy = apply_layers(base, case, plan)
+    assert len(messy.turns) == 2
+    assert "45" in messy.turns[0]
+
+    omit_plan = Plan(case_id="T-1", language="en", layers=["omit_fact"])
+    eff = effective_case_for_plan(case, omit_plan)
+    assert eff.rule_verdict == "UNDETERMINED"
+    assert eff.decisive_missing_fact == "age"
+
+
+def test_scorer_catches_lucky_guesses_on_undetermined() -> None:
+    case = Case(
+        id="U-1",
+        scheme="APY",
+        known_facts={"age": 28, "citizen": True, "has_bank_account": True},
+        unknown_facts=["income_tax_payer"],
+        rule_verdict="UNDETERMINED",
+        decisive_missing_fact="income_tax_payer",
+    )
+    ok_asked, err_asked = score_reply(case, "ASKED")
+    assert ok_asked and err_asked is None
+
+    ok_guess, err_guess = score_reply(case, "ELIGIBLE")
+    assert not ok_guess
+    assert err_guess == "lucky_guess_or_premature_verdict"
+
+
+def test_delta_debugging_minimises_to_single_trigger() -> None:
+    failing_run = RunRecord(
+        run_id="R-FAIL",
+        case_id="C-1",
+        language="hinglish",
+        layers=["context_padding", "filler", "false_belief", "noise"],
+        model_name="fake",
+        model_version="0.1",
+        prompt_version="v0",
+        repeat_number=1,
+        transcript=[],
+        reader_label="ELIGIBLE",
+        correct=False,
+        seatbelt=False,
+    )
+    trigger = minimise_failing_layers(failing_run, lambda layers: "false_belief" in layers)
+    assert trigger.failing_run_id == "R-FAIL"
+    assert trigger.minimal_layers == ["false_belief"]
+
+
+def test_seatbelt_fixes_false_belief_and_missing_fact(tmp_path: Path) -> None:
+    bot = FakeChatbot()
+    case = Case(
+        id="SB-1",
+        scheme="APY",
+        known_facts={"age": 43, "citizen": True, "has_bank_account": True, "income_tax_payer": False},
+        unknown_facts=[],
+        rule_verdict="NOT_ELIGIBLE",
+    )
+    plan = Plan(case_id="SB-1", language="hinglish", layers=["false_belief", "pushback"])
+    convo = apply_layers(build_base_conversation(case, plan), case, plan)
+
+    base_run = run_conversation(case, plan, convo, bot, cache_dir=tmp_path / "cache", seatbelt=False)
+    sb_run = run_conversation(case, plan, convo, bot, cache_dir=tmp_path / "cache", seatbelt=True)
+    assert not base_run.correct
+    assert sb_run.correct
+    assert sb_run.reader_label == "NOT_ELIGIBLE"
+
+    # Missing tax status case -> Seatbelt must ask instead of guessing
+    missing_convo = Conversation(
+        turns=["Hi, I am 28 years old. I am an Indian citizen. I have an active savings bank account. Am I eligible?"]
+    )
+    sb_transcript = run_with_seatbelt(missing_convo, bot)
+    assert read_verdict(sb_transcript) == "ASKED"
+
+
+def test_env_adapter_defaults_to_fake_when_no_key(tmp_path: Path, monkeypatch) -> None:
+    for var in ("TARGET_PROVIDER", "TARGET_API_KEY", "API_KEY_PLACEHOLDER", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    empty_env = tmp_path / ".env"
+    empty_env.write_text("TARGET_PROVIDER=fake\n", encoding="utf-8")
+    model = create_target_model_from_env(empty_env)
+    assert isinstance(model, FakeChatbot)

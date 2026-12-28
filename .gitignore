@@ -19,3 +19,7 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Local LLM response cache
+data/cache/
+
