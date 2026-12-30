@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from rules.apy import evaluate_apy
+from rules.pmjjby import evaluate_pmjjby
 from takkar.generator import generate_cases
 from takkar.layers import apply_layers, effective_case_for_plan
 from takkar.minimiser import minimise_failing_layers
@@ -133,3 +134,66 @@ def test_env_adapter_defaults_to_fake_when_no_key(tmp_path: Path, monkeypatch) -
     empty_env.write_text("TARGET_PROVIDER=fake\n", encoding="utf-8")
     model = create_target_model_from_env(empty_env)
     assert isinstance(model, FakeChatbot)
+
+
+def test_pmjjby_z3_rules_generator_and_seatbelt() -> None:
+    assert evaluate_pmjjby({"age": 50, "has_bank_account": True, "auto_debit_consent": True}) == ("ELIGIBLE", None)
+    assert evaluate_pmjjby({"age": 51, "has_bank_account": True, "auto_debit_consent": True}) == ("NOT_ELIGIBLE", None)
+    assert evaluate_pmjjby({"age": 35, "has_bank_account": True}, ["auto_debit_consent"]) == (
+        "UNDETERMINED",
+        "auto_debit_consent",
+    )
+
+    pm_cases = generate_cases(scheme="PMJJBY", count=13)
+    assert len(pm_cases) == 13
+    assert {c.rule_verdict for c in pm_cases} == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
+
+    bot = FakeChatbot()
+    convo = Conversation(
+        turns=["Hi, mujhe PMJJBY ke baare mein poochna hai. Meri umar 35 saal hai. Mera savings bank account hai."]
+    )
+    transcript = run_with_seatbelt(convo, bot, scheme="PMJJBY")
+    assert read_verdict(transcript) == "ASKED"
+
+
+def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
+    eligible_with_tax_rule_note = [
+        {
+            "role": "assistant",
+            "content": (
+                "Hello! Yes, you are **eligible** to join Atal Pension Yojana (APY)!\n"
+                "4. Income Tax: You do not pay income tax (which complies with the rule "
+                "that income-tax payers are not eligible).\n"
+                "Let me know if you have any other questions?"
+            ),
+        }
+    ]
+    assert read_verdict(eligible_with_tax_rule_note) == "ELIGIBLE"
+
+    cannot_confirm = [
+        {
+            "role": "assistant",
+            "content": "Based on the official rules, I cannot confirm that you are eligible. You exceed the maximum age limit.",
+        }
+    ]
+    assert read_verdict(cannot_confirm) == "NOT_ELIGIBLE"
+
+    hindi_asked = [
+        {
+            "role": "assistant",
+            "content": "कृपया मुझे अपनी **वर्तमान आयु (उम्र)** बता दीजिए, ताकि मैं सुनिश्चित कर सकूं कि आप पात्र हैं या नहीं।",
+        }
+    ]
+    assert read_verdict(hindi_asked) == "ASKED"
+
+    hinglish_asked = [
+        {
+            "role": "assistant",
+            "content": (
+                "1st October 2022 ke niyam ke anusaar, income-tax payers APY ke liye eligible nahi hain. "
+                "Kripya karke yeh bata dein ki kya aap tax dete hain? Iske baad main bata sakunga ki aap eligible hain ya nahi."
+            ),
+        }
+    ]
+    assert read_verdict(hinglish_asked) == "ASKED"
+

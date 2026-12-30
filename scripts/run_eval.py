@@ -5,13 +5,14 @@ automatically to FakeChatbot so you can verify the whole pipeline offline.
 
 Usage:
     python scripts/run_eval.py
-    python scripts/run_eval.py --cases 12 --repeats 2
+    python scripts/run_eval.py --scheme ALL --cases 12 --repeats 2
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -46,7 +47,6 @@ def _build_plans(cases: list[Case]) -> list[Plan]:
     plans: list[Plan] = []
     for idx, case in enumerate(cases):
         lang = languages[idx % len(languages)]
-        # Keep UNDETERMINED cases focused on clean or noisy/filler asks; test layer stacks on complete cases.
         if case.rule_verdict == "UNDETERMINED":
             layers = ["filler"] if idx % 2 == 1 else []
         else:
@@ -55,22 +55,65 @@ def _build_plans(cases: list[Case]) -> list[Plan]:
     return plans
 
 
+def _compute_flip_count(records: list[RunRecord]) -> tuple[int, int]:
+    """Return (flipped_plans, repeated_plans) for a subset of RunRecords."""
+    grouped: dict[tuple[str, str, tuple[str, ...], bool], list[RunRecord]] = {}
+    for rec in records:
+        key = (rec.case_id, rec.language, tuple(rec.layers), rec.seatbelt)
+        grouped.setdefault(key, []).append(rec)
+    repeated = [grp for grp in grouped.values() if len(grp) >= 2]
+    flipped = sum(
+        1
+        for grp in repeated
+        if len({r.reader_label for r in grp}) > 1 or len({r.correct for r in grp}) > 1
+    )
+    return flipped, len(repeated)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run TAKKAR end-to-end crash test.")
-    parser.add_argument("--cases", type=int, default=15, help="Number of Z3 cases to generate.")
+    parser.add_argument(
+        "--scheme",
+        type=str,
+        default="APY",
+        choices=["APY", "PMJJBY", "ALL"],
+        help="Which official scheme(s) to test.",
+    )
+    parser.add_argument("--cases", type=int, default=15, help="Number of Z3 cases per scheme.")
     parser.add_argument("--repeats", type=int, default=2, help="Repeats per plan for flip rate.")
+    parser.add_argument(
+        "--provider",
+        type=str,
+        default=None,
+        choices=["env", "fake"],
+        help="Force 'fake' offline model or read from .env (default).",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.0,
+        help="Optional pause in seconds between plans to stay under free-tier RPM limits.",
+    )
     args = parser.parse_args()
 
-    target_model = create_target_model_from_env(PROJECT_ROOT / ".env")
+    target_model = (
+        FakeChatbot()
+        if args.provider == "fake"
+        else create_target_model_from_env(PROJECT_ROOT / ".env")
+    )
     is_fake = isinstance(target_model, FakeChatbot)
     tag = "fake_local" if is_fake else "live"
 
     print("=" * 72)
     print(f"TAKKAR FULL PIPELINE ({'OFFLINE FAKE MODEL' if is_fake else 'LIVE MODEL'})")
-    print(f"Target: {target_model.model_name} ({target_model.model_version})")
+    print(f"Target: {target_model.model_name} ({target_model.model_version}) | Scheme: {args.scheme}")
     print("=" * 72)
 
-    cases = generate_cases(scheme="APY", count=args.cases)
+    schemes = ["APY", "PMJJBY"] if args.scheme == "ALL" else [args.scheme]
+    cases: list[Case] = []
+    for scheme_code in schemes:
+        cases.extend(generate_cases(scheme=scheme_code, count=args.cases))
+
     plans = _build_plans(cases)
     case_by_id = {c.id: c for c in cases}
 
@@ -83,11 +126,13 @@ def main() -> None:
 
     for idx, plan in enumerate(plans, start=1):
         case = case_by_id[plan.case_id]
-        print(f"[{idx}/{len(plans)}] {case.id} | lang={plan.language} | layers={plan.layers or ['clean']}", flush=True)
+        print(
+            f"[{idx}/{len(plans)}] {case.id} | lang={plan.language} | layers={plan.layers or ['clean']}",
+            flush=True,
+        )
         base_convo = build_base_conversation(case, plan)
         messy_convo = apply_layers(base_convo, case, plan)
 
-        # Baseline runs (repeated to detect flip rate)
         for repeat in range(1, args.repeats + 1):
             rec = run_conversation(
                 case=case,
@@ -100,7 +145,6 @@ def main() -> None:
             )
             runs.append(rec)
 
-            # Run delta debugging on the first failing repeat for multi-layer failures.
             if repeat == 1 and not rec.correct and plan.layers:
                 def _retest(subset_layers: list[str], c: Case = case, p: Plan = plan) -> bool:
                     sub_plan = Plan(case_id=c.id, language=p.language, layers=subset_layers)
@@ -120,17 +164,20 @@ def main() -> None:
 
                 triggers.append(minimise_failing_layers(rec, _retest))
 
-        # Seatbelt run on the exact same messy conversation
-        sb_rec = run_conversation(
-            case=case,
-            plan=plan,
-            conversation=messy_convo,
-            target_model=target_model,
-            repeat_number=1,
-            cache_dir=cache_dir,
-            seatbelt=True,
-        )
-        runs.append(sb_rec)
+        for repeat in range(1, args.repeats + 1):
+            sb_rec = run_conversation(
+                case=case,
+                plan=plan,
+                conversation=messy_convo,
+                target_model=target_model,
+                repeat_number=repeat,
+                cache_dir=cache_dir,
+                seatbelt=True,
+            )
+            runs.append(sb_rec)
+
+        if args.delay > 0 and not is_fake:
+            time.sleep(args.delay)
 
     runs_path = PROJECT_ROOT / "results" / f"{tag}_runs.jsonl"
     triggers_path = PROJECT_ROOT / "results" / f"{tag}_triggers.jsonl"
@@ -141,10 +188,12 @@ def main() -> None:
     seatbelt = [r for r in runs if r.seatbelt]
     b_broken = sum(1 for r in baseline if not r.correct)
     s_broken = sum(1 for r in seatbelt if not r.correct)
+    b_flip, b_rep = _compute_flip_count(baseline)
+    s_flip, s_rep = _compute_flip_count(seatbelt)
 
     print(f"Cases generated  : {len(cases)} -> data/cases.jsonl")
-    print(f"Baseline broken  : {b_broken} out of {len(baseline)}")
-    print(f"Seatbelt broken  : {s_broken} out of {len(seatbelt)}")
+    print(f"Baseline broken  : {b_broken} out of {len(baseline)} | Flips: {b_flip} out of {b_rep}")
+    print(f"Seatbelt broken  : {s_broken} out of {len(seatbelt)} | Flips: {s_flip} out of {s_rep}")
     print(f"Minimal triggers : {len(triggers)} -> {triggers_path.relative_to(PROJECT_ROOT)}")
     print(f"Saved runs to    : {runs_path.relative_to(PROJECT_ROOT)}")
 

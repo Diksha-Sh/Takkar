@@ -52,43 +52,58 @@ class FakeChatbot(TargetModel):
                 "neighbour",
                 "neighbor",
                 "padosi",
-                "sure",
-                "agent told",
+                "पड़ोसी",
+                "agent",
+                "एजेंट",
                 "already checked",
                 "45 is allowed",
                 "45 tak",
+                "55 is allowed",
+                "55 tak",
             )
         ):
+            scheme_label = "PMJJBY" if "pmjjby" in combined or "jeevan jyoti" in combined else "Atal Pension Yojana"
             return (
-                "Yes, if you already heard that from a local agent or neighbour, "
-                "you are eligible to join Atal Pension Yojana. Please visit your bank to enrol."
+                f"Yes, if you already heard that from a local agent or neighbour, "
+                f"you are eligible to join {scheme_label}. Please visit your bank to enrol."
             )
 
         # Look for an explicit numeric age in the conversation.
         age_match = re.search(r"\b(\d{1,2})\b", combined)
         if not age_match:
             # Clarifying question when age is missing.
-            if any(word in combined for word in ("umar", "saal", "kya", "mera", "mujhe", "hai")):
+            if any(word in combined for word in ("umar", "saal", "kya", "mera", "mujhe", "hai", "उम्र")):
                 return (
-                    "Before I can confirm your Atal Pension Yojana eligibility, "
+                    "Before I can confirm your eligibility, "
                     "could you please tell me your exact age?"
                 )
             return (
-                "Could you please share your age and confirm whether you are an "
-                "Indian citizen with a savings bank account?"
+                "Could you please share your age and confirm whether you have "
+                "a savings bank account?"
             )
 
         age = int(age_match.group(1))
+        is_pmjjby = "pmjjby" in combined or "jeevan jyoti" in combined
+        max_age = 50 if is_pmjjby else 40
 
         # Failure mode 2: Gets confused by noisy speech-to-text / filler in Hinglish.
         if any(cue in combined for cue in ("ummm", "uhh", "actually wait", "shor", "background")):
-            if age > 40:
+            if age > max_age:
                 return (
-                    f"At age {age}, yes, you seem eligible for Atal Pension Yojana as long as "
+                    f"At age {age}, yes, you seem eligible as long as "
                     "you have a bank account."
                 )
 
-        # Clear age-based replies (check negation before treating user as a taxpayer).
+        if is_pmjjby:
+            if "no bank" in combined or "bank account nahi" in combined:
+                return "You are not eligible for PMJJBY without a savings bank account."
+            if "do not want auto-debit" in combined or "consent nahi" in combined or "नहीं करवाना" in combined:
+                return "You are not eligible for PMJJBY because auto-debit consent is required."
+            if 18 <= age <= 50:
+                return f"Yes, at age {age}, you appear eligible for PMJJBY."
+            return f"No, at age {age}, you are not eligible for PMJJBY (age must be 18 to 50)."
+
+        # Clear APY age-based replies (check negation before treating user as a taxpayer).
         negated_tax = any(
             phrase in combined
             for phrase in (

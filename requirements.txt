@@ -4,3 +4,9 @@ pandas
 pytest
 python-dotenv
 z3-solver
+
+# Live LLM provider SDKs for EnvLLMChatbot
+google-genai
+groq
+openai
+anthropic

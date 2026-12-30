@@ -2,3 +2,11 @@
 {"id":"APY-002","scheme":"APY","known_facts":{"age":40,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
 {"id":"APY-003","scheme":"APY","known_facts":{"age":25,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
 {"id":"APY-004","scheme":"APY","known_facts":{"age":32,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"APY-005","scheme":"APY","known_facts":{"age":17,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"NOT_ELIGIBLE","decisive_missing_fact":null}
+{"id":"APY-006","scheme":"APY","known_facts":{"age":41,"citizen":true,"has_bank_account":true,"income_tax_payer":false},"unknown_facts":[],"rule_verdict":"NOT_ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-001","scheme":"PMJJBY","known_facts":{"age":18,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-002","scheme":"PMJJBY","known_facts":{"age":50,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-003","scheme":"PMJJBY","known_facts":{"age":35,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-004","scheme":"PMJJBY","known_facts":{"age":45,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-005","scheme":"PMJJBY","known_facts":{"age":17,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"NOT_ELIGIBLE","decisive_missing_fact":null}
+{"id":"PMJJBY-006","scheme":"PMJJBY","known_facts":{"age":51,"has_bank_account":true,"auto_debit_consent":true},"unknown_facts":[],"rule_verdict":"NOT_ELIGIBLE","decisive_missing_fact":null}

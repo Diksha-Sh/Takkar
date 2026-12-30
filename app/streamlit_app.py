@@ -1,8 +1,8 @@
 """TAKKAR Streamlit dashboard shell.
 
 Reads evaluation runs and minimal triggers from results/*.jsonl and displays:
-1. Overview (break-rates by language, layer, and clean vs messy)
-2. Failure Explorer (filters, transcript, expected vs actual, minimal trigger)
+1. Overview (break-rates by language, layer, scheme, clean vs messy, flip rate, CSV export)
+2. Failure Explorer (filters, transcript, expected vs actual, minimal trigger, CSV export)
 3. Before / After Seatbelt (two-column baseline vs seatbelt comparison)
 """
 
@@ -30,12 +30,11 @@ def _discover_run_files() -> list[Path]:
     """Return all *.jsonl run files in results/, excluding trigger files."""
     if not RESULTS_DIR.exists():
         return []
-    files = [
+    return [
         path
         for path in sorted(RESULTS_DIR.glob("*.jsonl"))
         if "trigger" not in path.stem.lower()
     ]
-    return files
 
 
 def _load_triggers() -> dict[str, list[str]]:
@@ -51,9 +50,18 @@ def _load_triggers() -> dict[str, list[str]]:
 
 def _is_demo_data(selected_file: Path, records: list[RunRecord]) -> bool:
     """Detect whether the loaded dataset is fake/demo data."""
-    if "demo" in selected_file.stem.lower():
+    if "demo" in selected_file.stem.lower() or "fake" in selected_file.stem.lower():
         return True
     return any("fake" in r.model_name.lower() or "demo" in r.model_name.lower() for r in records)
+
+
+def _scheme_from_record(rec: RunRecord) -> str:
+    """Infer scheme code from case_id prefix (e.g. 'APY-001' -> 'APY')."""
+    if "-" in rec.case_id:
+        prefix = rec.case_id.split("-", 1)[0].upper()
+        if prefix in ("APY", "PMJJBY"):
+            return prefix
+    return "APY"
 
 
 def _break_stats(subset: list[RunRecord]) -> tuple[int, int, float]:
@@ -101,8 +109,34 @@ def _stats_table(groups: dict[str, list[RunRecord]], label_col: str) -> pd.DataF
     return pd.DataFrame(rows)
 
 
-def _render_overview(records: list[RunRecord]) -> None:
-    """Page 1: Overall break-rates by language, layer, and clean vs messy."""
+def _records_to_export_csv(
+    records: list[RunRecord],
+    trigger_map: dict[str, list[str]],
+) -> bytes:
+    """Convert RunRecords into a clean CSV byte payload for download."""
+    rows = [
+        {
+            "run_id": r.run_id,
+            "scheme": _scheme_from_record(r),
+            "case_id": r.case_id,
+            "language": r.language,
+            "layers": ", ".join(r.layers) if r.layers else "clean",
+            "seatbelt": r.seatbelt,
+            "repeat_number": r.repeat_number,
+            "expected_label": r.expected_label or "",
+            "reader_label": r.reader_label,
+            "correct": r.correct,
+            "failure_type": r.failure_type or "",
+            "minimal_trigger": ", ".join(trigger_map[r.run_id]) if r.run_id in trigger_map else "",
+            "model_name": r.model_name,
+        }
+        for r in records
+    ]
+    return pd.DataFrame(rows).to_csv(index=False).encode("utf-8")
+
+
+def _render_overview(records: list[RunRecord], trigger_map: dict[str, list[str]]) -> None:
+    """Page 1: Overall break-rates by language, layer, scheme, and clean vs messy."""
     st.header("Overview")
 
     baseline = [r for r in records if not r.seatbelt]
@@ -117,17 +151,39 @@ def _render_overview(records: list[RunRecord]) -> None:
     messy_runs = [r for r in baseline if r.layers]
     c_broken, c_total, c_rate = _break_stats(clean_runs)
     m_broken, m_total, m_rate = _break_stats(messy_runs)
+    f_flipped, f_total, f_rate = _flip_stats(baseline)
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Overall Break Rate", f"{rate:.1f}%", f"{broken} out of {total} broken")
     col2.metric("Clean Inputs Break Rate", f"{c_rate:.1f}%", f"{c_broken} out of {c_total} broken")
     col3.metric("Messy Inputs Break Rate", f"{m_rate:.1f}%", f"{m_broken} out of {m_total} broken")
-    f_flipped, f_total, f_rate = _flip_stats(baseline)
     col4.metric(
         "Flip Rate (Repeats)",
         f"{f_rate:.1f}%" if f_total else "N/A",
         f"{f_flipped} out of {f_total} flipped" if f_total else "Need >=2 repeats",
     )
+
+    st.download_button(
+        "Export Audit Summary CSV",
+        data=_records_to_export_csv(records, trigger_map),
+        file_name="takkar_audit_runs.csv",
+        mime="text/csv",
+    )
+
+    schemes = sorted({_scheme_from_record(r) for r in baseline})
+    if len(schemes) > 1:
+        st.subheader("Break Rate by Scheme")
+        scheme_groups = {
+            sc: [r for r in baseline if _scheme_from_record(r) == sc]
+            for sc in schemes
+        }
+        scheme_df = _stats_table(scheme_groups, label_col="Scheme")
+        st.dataframe(
+            scheme_df[["Scheme", "Broken (k out of n)", "Break Rate (%)"]],
+            width="stretch",
+            hide_index=True,
+        )
+        st.bar_chart(scheme_df.set_index("Scheme")["Break Rate (%)"])
 
     st.subheader("Clean vs Messy")
     clean_messy_df = _stats_table(
@@ -177,27 +233,36 @@ def _render_failure_explorer(
     """Page 2: Filter failures and inspect transcript, expected vs actual, and minimal trigger."""
     st.header("Failure Explorer")
 
+    all_schemes = sorted({_scheme_from_record(r) for r in records})
     all_languages = sorted({r.language for r in records})
     all_layers = sorted({layer for r in records for layer in r.layers})
 
-    col_f1, col_f2, col_f3 = st.columns(3)
+    col_f1, col_f2, col_f3, col_f4 = st.columns(4)
     with col_f1:
+        selected_schemes = st.multiselect(
+            "Filter by scheme",
+            options=all_schemes,
+            default=all_schemes,
+        )
+    with col_f2:
         selected_langs = st.multiselect(
             "Filter by language",
             options=all_languages,
             default=all_languages,
         )
-    with col_f2:
+    with col_f3:
         selected_layers = st.multiselect(
             "Filter by layer (matches any selected)",
             options=all_layers,
             default=[],
         )
-    with col_f3:
+    with col_f4:
         only_failures = st.checkbox("Show failures only", value=True)
 
     filtered: list[RunRecord] = []
     for rec in records:
+        if selected_schemes and _scheme_from_record(rec) not in selected_schemes:
+            continue
         if selected_langs and rec.language not in selected_langs:
             continue
         if selected_layers and not any(layer in rec.layers for layer in selected_layers):
@@ -210,6 +275,13 @@ def _render_failure_explorer(
     if not filtered:
         st.info("No runs match the current filters.")
         return
+
+    st.download_button(
+        "Export Filtered Runs CSV",
+        data=_records_to_export_csv(filtered, trigger_map),
+        file_name="takkar_filtered_runs.csv",
+        mime="text/csv",
+    )
 
     run_labels = [
         f"{r.run_id} | {r.case_id} | {r.language} | layers={r.layers or ['clean']} | "
@@ -229,7 +301,10 @@ def _render_failure_explorer(
     c3.metric("Status", "PASS" if run.correct else "FAIL")
     c4.metric("Seatbelt", "ON" if run.seatbelt else "OFF")
 
-    st.write(f"**Case ID:** `{run.case_id}` | **Language:** `{run.language}`")
+    st.write(
+        f"**Scheme:** `{_scheme_from_record(run)}` | **Case ID:** `{run.case_id}` | "
+        f"**Language:** `{run.language}`"
+    )
     st.write(f"**Layers applied:** {', '.join(run.layers) if run.layers else 'clean (none)'}")
     if run.failure_type:
         st.write(f"**Failure type:** `{run.failure_type}`")
@@ -352,7 +427,7 @@ def main() -> None:
         return
 
     if page == "Overview":
-        _render_overview(records)
+        _render_overview(records, trigger_map)
     elif page == "Failure Explorer":
         _render_failure_explorer(records, trigger_map)
     else:

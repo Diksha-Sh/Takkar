@@ -9,7 +9,7 @@
 
 ## How TAKKAR Works (5 Steps)
 
-1. **Rules as code (`rules/apy.py`):** Official Atal Pension Yojana (APY) eligibility rules are encoded as Z3 math/logic constraints (`evaluate_apy`) so ground truth (`ELIGIBLE`, `NOT_ELIGIBLE`, or `UNDETERMINED`) is deterministic and provable.
+1. **Rules as code (`rules/apy.py`, `rules/pmjjby.py`):** Official Atal Pension Yojana (APY) and Pradhan Mantri Jeevan Jyoti Bima Yojana (PMJJBY) eligibility rules are encoded as Z3 math/logic constraints (`evaluate_apy`, `evaluate_pmjjby`) so ground truth (`ELIGIBLE`, `NOT_ELIGIBLE`, or `UNDETERMINED`) is deterministic and provable.
 2. **Test cases (`src/takkar/generator.py`):** The Z3 solver generates boundary cases (`age` 17, 18, 40, 41, tax-payer exclusions) plus missing-fact `UNDETERMINED` cases where guessing is scored as a failure.
 3. **Messy users (`src/takkar/templates_builder.py`, `src/takkar/layers.py`):** Verified multilingual templates (`templates/apy_templates.json`) and perturbation layers (`omit_fact`, `false_belief`, `pushback`, `noise`, `context_padding`, `filler`) build messy `en`, `hi`, and `hinglish` conversations without drifting underlying facts.
 4. **Attack and score (`src/takkar/runner.py`, `src/takkar/reader.py`, `src/takkar/scorer.py`):** Conversations run against either `FakeChatbot` or a live LLM configured in `.env`, with disk response caching (`data/cache/`), multilingual verdict classification, and oracle scoring.
@@ -63,7 +63,11 @@
 6. **Run the full 5-step crash-test pipeline**
 
    ```bash
+   # Default (APY)
    python scripts/run_eval.py --cases 15 --repeats 2
+
+   # Multi-scheme (APY + PMJJBY)
+   python scripts/run_eval.py --scheme ALL --cases 12 --repeats 2
    ```
    - With `TARGET_PROVIDER=fake` (or no key): writes `results/fake_local_runs.jsonl` and `results/fake_local_triggers.jsonl`.
    - With a live API key in `.env`: writes `results/live_runs.jsonl` and `results/live_triggers.jsonl`.
@@ -80,8 +84,8 @@
 
 | Path | Purpose |
 | --- | --- |
-| `rules/apy.py` | Official APY eligibility rules encoded in Z3 (`evaluate_apy`, `APY_FAQ_PROMPT`) |
-| `templates/apy_templates.json` | Verified multilingual conversation templates (`en`, `hi`, `hinglish`) |
+| `rules/` | Official APY & PMJJBY eligibility rules encoded in Z3 (`rules/apy.py`, `rules/pmjjby.py`) |
+| `templates/` | Verified multilingual conversation templates (`apy_templates.json`, `pmjjby_templates.json`) |
 | `src/takkar/schemas.py` | Shared Pydantic data contracts (`Case`, `Plan`, `Conversation`, `RunRecord`, `MinimalTrigger`) |
 | `src/takkar/storage.py` | JSON Lines (`.jsonl`) read/write/append helpers |
 | `src/takkar/generator.py` | Z3 boundary & missing-fact case generator |

@@ -11,6 +11,7 @@ Supported providers (all SDKs already installed in requirements/environment):
 from __future__ import annotations
 
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,7 @@ class EnvLLMChatbot(TargetModel):
         api_key: str,
         model_name: str | None = None,
         prompt_version: str = "apy-faq-v1",
-        max_retries: int = 4,
+        max_retries: int = 5,
     ) -> None:
         self.provider = provider.strip().lower()
         if self.provider not in DEFAULT_MODELS:
@@ -144,11 +145,18 @@ class EnvLLMChatbot(TargetModel):
                 msg = str(exc).lower()
                 is_transient = any(
                     code in msg
-                    for code in ("503", "429", "unavailable", "rate limit", "overloaded", "timeout")
+                    for code in ("503", "429", "resource_exhausted", "unavailable", "rate limit", "overloaded", "timeout")
                 )
                 if not is_transient or attempt >= self.max_retries:
                     raise
-                time.sleep(2 ** attempt)
+                retry_match = re.search(r"retry in (\d+(?:\.\d+)?)s", msg)
+                if retry_match:
+                    wait_seconds = min(65.0, float(retry_match.group(1)) + 2.0)
+                elif "429" in msg or "resource_exhausted" in msg or "rate limit" in msg:
+                    wait_seconds = min(60.0, 10.0 * (attempt + 1))
+                else:
+                    wait_seconds = float(2 ** attempt)
+                time.sleep(wait_seconds)
         assert last_exc is not None
         raise last_exc
 

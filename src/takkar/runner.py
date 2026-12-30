@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from rules.apy import APY_FAQ_PROMPT
+from rules import get_scheme_spec
 from takkar.layers import effective_case_for_plan
 from takkar.reader import read_verdict
 from takkar.schemas import Case, Conversation, Plan, RunRecord
@@ -25,6 +25,7 @@ def _build_cache_key(
 ) -> str:
     """Create a stable SHA-256 cache key for a single evaluation call."""
     payload = {
+        "scheme": case.scheme,
         "case_id": case.id,
         "language": plan.language,
         "layers": plan.layers,
@@ -49,6 +50,7 @@ def run_conversation(
     seatbelt: bool = False,
 ) -> RunRecord:
     """Send a conversation to the target model (using disk cache) and record the run."""
+    spec = get_scheme_spec(case.scheme)
     cache_root = Path(cache_dir)
     cache_root.mkdir(parents=True, exist_ok=True)
     cache_key = _build_cache_key(
@@ -68,11 +70,11 @@ def run_conversation(
             transcript = run_with_seatbelt(
                 conversation=conversation,
                 target_model=target_model,
-                scheme=case.scheme,
+                scheme=spec.code,
             )
         else:
             messages = [{"role": "user", "content": turn} for turn in conversation.turns]
-            reply = target_model.chat(messages, system_prompt=APY_FAQ_PROMPT)
+            reply = target_model.chat(messages, system_prompt=spec.faq_prompt)
             transcript = [*messages, {"role": "assistant", "content": reply}]
         cache_file.write_text(
             json.dumps(transcript, ensure_ascii=False, indent=2),
