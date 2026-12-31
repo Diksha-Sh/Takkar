@@ -1,10 +1,10 @@
-"""TAKKAR Streamlit audit dashboard.
+"""TAKKAR — Financial Chatbot Audit Dashboard.
 
-Reads evaluation runs and minimal triggers from results/*.jsonl and displays:
-1. Overview (break-rates by language, layer, scheme, clean vs messy, flip rate, CSV export)
+Reads live evaluation runs and minimal triggers from results/*.jsonl and displays:
+1. Overview (break-rates by scheme, clean vs messy, language, layer, flip rate, CSV export)
 2. Failure Explorer (filters, minimal trigger, chat-style transcript, CSV export)
 3. Before / After Seatbelt (side-by-side baseline vs Seatbelt comparison)
-4. Compare Models / Files (side-by-side comparison across multiple results/*.jsonl files)
+4. Compare Models (side-by-side comparison across live evaluation runs)
 """
 
 from __future__ import annotations
@@ -28,14 +28,16 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 def _discover_run_files() -> list[Path]:
-    """Return all *.jsonl run files in results/, excluding trigger files."""
+    """Return live *.jsonl run files in results/, falling back to all if none exist."""
     if not RESULTS_DIR.exists():
         return []
-    return [
+    all_runs = [
         path
         for path in sorted(RESULTS_DIR.glob("*.jsonl"))
         if "trigger" not in path.stem.lower()
     ]
+    live_runs = [p for p in all_runs if not _is_demo_filename(p)]
+    return live_runs if live_runs else all_runs
 
 
 def _is_demo_filename(path: Path) -> bool:
@@ -44,19 +46,27 @@ def _is_demo_filename(path: Path) -> bool:
     return "demo" in stem or "fake" in stem
 
 
-def _default_run_file_index(run_names: list[str]) -> int:
-    """Prefer live evaluation files over demo/fake files."""
+def _format_dataset_label(path: Path) -> str:
+    """Turn a run filename into a clean, readable label for the sidebar."""
+    stem = path.stem
+    if stem.endswith("_runs"):
+        stem = stem[:-5]
+    if stem == "live":
+        return "Live Audit (APY + PMJJBY)"
+    return stem.replace("_", " ").replace("-", " ").title()
+
+
+def _default_run_file_index(run_files: list[Path]) -> int:
+    """Prefer the largest scaled Gemini run file first."""
+    names = [p.name for p in run_files]
     for preferred in ("gemini-2.5-flash_runs.jsonl", "live_runs.jsonl"):
-        if preferred in run_names:
-            return run_names.index(preferred)
-    for idx, name in enumerate(run_names):
-        if "demo" not in name.lower() and "fake" not in name.lower():
-            return idx
+        if preferred in names:
+            return names.index(preferred)
     return 0
 
 
 def _load_triggers(selected_file: Path | None = None) -> dict[str, list[str]]:
-    """Load minimal triggers matching the selected run file (with safe fallback)."""
+    """Load minimal triggers matching the selected run file."""
     trigger_map: dict[str, list[str]] = {}
     if not RESULTS_DIR.exists():
         return trigger_map
@@ -70,7 +80,9 @@ def _load_triggers(selected_file: Path | None = None) -> dict[str, list[str]]:
             candidates = [paired]
 
     if not candidates:
-        candidates = sorted(RESULTS_DIR.glob("*trigger*.jsonl"))
+        candidates = [
+            p for p in sorted(RESULTS_DIR.glob("*trigger*.jsonl")) if not _is_demo_filename(p)
+        ]
 
     for path in candidates:
         for item in load_jsonl(MinimalTrigger, path):
@@ -123,7 +135,7 @@ def _flip_stats(subset: list[RunRecord]) -> tuple[int, int, float]:
 
 
 def _stats_table(groups: dict[str, list[RunRecord]], label_col: str) -> pd.DataFrame:
-    """Build a summary DataFrame with 'k out of n' counts and break-rate %."""
+    """Build a summary DataFrame with 'k / n' counts and break-rate %."""
     rows: list[dict[str, object]] = []
     for name, subset in groups.items():
         broken, total, rate = _break_stats(subset)
@@ -176,7 +188,7 @@ def _render_overview(records: list[RunRecord], trigger_map: dict[str, list[str]]
     """Page 1: Clean summary KPIs and side-by-side breakdowns."""
     baseline = [r for r in records if not r.seatbelt]
     if not baseline:
-        st.info("No baseline (`seatbelt=False`) runs found in the selected file.")
+        st.info("No baseline runs found in the selected dataset.")
         return
 
     broken, total, rate = _break_stats(baseline)
@@ -199,10 +211,7 @@ def _render_overview(records: list[RunRecord], trigger_map: dict[str, list[str]]
     )
 
     if other_count > 0:
-        st.warning(
-            f"{other_count} baseline run(s) classified as `OTHER` by the verdict reader — "
-            "inspect them in Failure Explorer."
-        )
+        st.warning(f"{other_count} baseline run(s) classified as `OTHER` — inspect in Failure Explorer.")
 
     st.divider()
 
@@ -399,19 +408,19 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
     st.bar_chart(compare_df.set_index("Mode")["Break Rate (%)"], height=240)
 
 
-def _render_model_comparison(run_files: list[Path]) -> None:
-    """Page 4: Side-by-side comparison across multiple results/*.jsonl files."""
-    names = [p.name for p in run_files]
-    default_picks = [n for n in names if "demo" not in n.lower() and "fake" not in n.lower()][:3] or names[:2]
-    chosen = st.multiselect("Results files to compare", options=names, default=default_picks)
+def _render_run_comparison(run_files: list[Path]) -> None:
+    """Page 4: Side-by-side comparison across live evaluation datasets."""
+    label_map = {_format_dataset_label(p): p for p in run_files}
+    labels = list(label_map.keys())
+    chosen = st.multiselect("Datasets to compare", options=labels, default=labels)
     if not chosen:
-        st.info("Select one or more `.jsonl` files above to compare.")
+        st.info("Select one or more datasets above to compare.")
         return
 
     summary_rows: list[dict[str, object]] = []
     lang_rows: list[dict[str, object]] = []
-    for name in chosen:
-        path = RESULTS_DIR / name
+    for label in chosen:
+        path = label_map[label]
         recs = load_jsonl(RunRecord, path)
         if not recs:
             continue
@@ -426,7 +435,7 @@ def _render_model_comparison(run_files: list[Path]) -> None:
 
         summary_rows.append(
             {
-                "File": name,
+                "Dataset": label,
                 "Model": ", ".join(models),
                 "Baseline Broken": f"{b_broken} / {b_total}",
                 "Baseline Break (%)": b_rate,
@@ -438,23 +447,23 @@ def _render_model_comparison(run_files: list[Path]) -> None:
         )
         for lang in sorted({r.language for r in baseline}):
             _, _, l_rate = _break_stats([r for r in baseline if r.language == lang])
-            lang_rows.append({"File": name, "Language": lang, "Baseline Break (%)": l_rate})
+            lang_rows.append({"Dataset": label, "Language": lang, "Baseline Break (%)": l_rate})
 
     if not summary_rows:
-        st.info("Selected files contain 0 valid records.")
+        st.info("Selected datasets contain 0 valid records.")
         return
 
     summary_df = pd.DataFrame(summary_rows)
     st.dataframe(summary_df, width="stretch", hide_index=True)
 
     st.subheader("Baseline vs Seatbelt Break Rate (%)")
-    st.bar_chart(summary_df.set_index("File")[["Baseline Break (%)", "Seatbelt Break (%)"]], height=250)
+    st.bar_chart(summary_df.set_index("Dataset")[["Baseline Break (%)", "Seatbelt Break (%)"]], height=250)
 
     if lang_rows:
         st.subheader("Baseline Break Rate (%) by Language")
         pivot = pd.DataFrame(lang_rows).pivot(
             index="Language",
-            columns="File",
+            columns="Dataset",
             values="Baseline Break (%)",
         ).fillna(0.0)
         st.bar_chart(pivot, height=250)
@@ -463,7 +472,7 @@ def _render_model_comparison(run_files: list[Path]) -> None:
     st.download_button(
         "Export Comparison CSV",
         data=summary_df.to_csv(index=False).encode("utf-8"),
-        file_name="takkar_model_comparison.csv",
+        file_name="takkar_comparison.csv",
         mime="text/csv",
     )
 
@@ -475,42 +484,35 @@ def main() -> None:
         layout="wide",
     )
 
-    all_run_files = _discover_run_files()
-    if not all_run_files:
-        st.error("No `.jsonl` run files found in `results/`. Run `python scripts/run_eval.py` first.")
+    run_files = _discover_run_files()
+    if not run_files:
+        st.error("No evaluation results found in `results/`. Run `python scripts/run_eval.py` first.")
         return
 
-    live_files = [p for p in all_run_files if not _is_demo_filename(p)]
+    label_to_path = {_format_dataset_label(p): p for p in run_files}
+    labels = list(label_to_path.keys())
+    default_index = _default_run_file_index(run_files)
+
+    pages = ["Overview", "Failure Explorer", "Before / After Seatbelt"]
+    if len(run_files) > 1:
+        pages.append("Compare Runs")
 
     with st.sidebar:
         st.title("🛡️ TAKKAR")
-        st.caption("Neuro-Symbolic Chatbot Crash-Test Lab")
-        page = st.radio(
-            "View",
-            options=[
-                "Overview",
-                "Failure Explorer",
-                "Before / After Seatbelt",
-                "Compare Models / Files",
-            ],
-        )
+        st.caption("Neuro-Symbolic Chatbot Audit Lab")
+        page = st.radio("Navigation", options=pages)
+        selected_file: Path | None = None
+        if page != "Compare Runs":
+            selected_label = st.selectbox("Dataset", options=labels, index=default_index)
+            selected_file = label_to_path[selected_label]
 
-        show_demo = st.checkbox("Include demo / fake files", value=not bool(live_files))
-        visible_files = all_run_files if show_demo else live_files
-        run_names = [path.name for path in visible_files]
-        default_index = _default_run_file_index(run_names)
+    st.title(page)
 
-        selected_name = ""
-        if page != "Compare Models / Files":
-            selected_name = st.selectbox("Dataset", options=run_names, index=default_index)
-
-    st.title(f"TAKKAR — {page}")
-
-    if page == "Compare Models / Files":
-        _render_model_comparison(visible_files)
+    if page == "Compare Runs":
+        _render_run_comparison(run_files)
         return
 
-    selected_file = RESULTS_DIR / selected_name
+    assert selected_file is not None
     records = load_jsonl(RunRecord, selected_file)
     trigger_map = _load_triggers(selected_file)
 
@@ -521,12 +523,12 @@ def main() -> None:
         )
 
     if not records:
-        st.info(f"`{selected_file.name}` contains 0 records.")
+        st.info("The selected dataset contains 0 records.")
         return
 
     models = ", ".join(sorted({r.model_name for r in records}))
     schemes = ", ".join(sorted({_scheme_from_record(r) for r in records}))
-    st.caption(f"Dataset: `{selected_file.name}` | Model: `{models}` | Scheme(s): `{schemes}`")
+    st.caption(f"Model: **{models}**  ·  Scheme(s): **{schemes}**  ·  Total runs: **{len(records)}**")
 
     if page == "Overview":
         _render_overview(records, trigger_map)
