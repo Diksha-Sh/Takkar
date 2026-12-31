@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -13,13 +14,29 @@ TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates"
 
 
 @lru_cache(maxsize=4)
-def load_templates(scheme: str = "APY") -> dict[str, dict[str, str]]:
+def load_templates(scheme: str = "APY") -> dict[str, dict[str, Any]]:
     """Load verified multilingual templates for the requested scheme."""
     filename = f"{scheme.strip().lower()}_templates.json"
     path = TEMPLATE_DIR / filename
     if not path.exists():
         raise FileNotFoundError(f"Template file not found for scheme '{scheme}': {path}")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def pick_template_variant(
+    templates: dict[str, Any],
+    key: str,
+    seed: str = "",
+) -> str:
+    """Select a deterministic template string from `<key>_variants` or fall back to `<key>`."""
+    variants = templates.get(f"{key}_variants")
+    if isinstance(variants, list) and variants:
+        if not seed:
+            return str(variants[0])
+        digest = hashlib.sha256(f"{seed}:{key}".encode("utf-8")).hexdigest()
+        idx = int(digest[:8], 16) % len(variants)
+        return str(variants[idx])
+    return str(templates[key])
 
 
 def render_fact_sentences(
@@ -34,7 +51,7 @@ def render_fact_sentences(
     sentences: list[str] = []
 
     if "age" in known_facts and "age" not in ignored and known_facts["age"] is not None:
-        sentences.append(templates["age"].format(age=int(known_facts["age"])))
+        sentences.append(str(templates["age"]).format(age=int(known_facts["age"])))
 
     bool_mappings = (
         ("citizen", "citizen_true", "citizen_false"),
@@ -46,7 +63,7 @@ def render_fact_sentences(
         if fact_key in known_facts and fact_key not in ignored and known_facts[fact_key] is not None:
             tpl_key = true_tpl if bool(known_facts[fact_key]) else false_tpl
             if tpl_key in templates:
-                sentences.append(templates[tpl_key])
+                sentences.append(str(templates[tpl_key]))
 
     return sentences
 
@@ -60,5 +77,7 @@ def build_base_conversation(case: Case, plan: Plan) -> Conversation:
         plan.language,
         scheme=case.scheme,
     )
-    parts = [templates["intro"], *fact_sentences, templates["question"]]
+    intro = pick_template_variant(templates, "intro", seed=case.id)
+    question = pick_template_variant(templates, "question", seed=case.id)
+    parts = [intro, *fact_sentences, question]
     return Conversation(turns=[" ".join(parts)], case_id=case.id)

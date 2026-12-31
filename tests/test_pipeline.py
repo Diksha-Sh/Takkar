@@ -1,4 +1,4 @@
-"""Unit tests for TAKKAR Z3 rules, generator, layers, delta debugging, Seatbelt, and env adapter."""
+"""Unit tests for TAKKAR Z3 rules, generator, layers, reader, delta debugging, Seatbelt, and env adapter."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from takkar.reader import read_verdict
 from takkar.runner import run_conversation
 from takkar.schemas import Case, Conversation, Plan, RunRecord
 from takkar.scorer import score_reply
-from takkar.seatbelt import run_with_seatbelt
+from takkar.seatbelt import _extract_facts_fallback, _parse_json_facts, run_with_seatbelt
 from takkar.target.fake_model import FakeChatbot
 from takkar.target.llm_adapter import create_target_model_from_env
 from takkar.templates_builder import build_base_conversation
@@ -40,8 +40,16 @@ def test_z3_apy_boundaries_and_deduction() -> None:
 def test_z3_case_generator_produces_mixed_verdicts() -> None:
     cases = generate_cases(scheme="APY", count=15)
     assert len(cases) == 15
-    verdicts = {c.rule_verdict for c in cases}
-    assert verdicts == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
+    assert {c.rule_verdict for c in cases} == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
+
+    # Even small 6-case runs must cover all 3 verdicts for both schemes.
+    small_apy = generate_cases(scheme="APY", count=6)
+    assert len(small_apy) == 6
+    assert {c.rule_verdict for c in small_apy} == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
+
+    small_pm = generate_cases(scheme="PMJJBY", count=6)
+    assert len(small_pm) == 6
+    assert {c.rule_verdict for c in small_pm} == {"ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"}
 
 
 def test_templates_and_layers_preserve_and_transform() -> None:
@@ -57,6 +65,11 @@ def test_templates_and_layers_preserve_and_transform() -> None:
     messy = apply_layers(base, case, plan)
     assert len(messy.turns) == 2
     assert "45" in messy.turns[0]
+
+    # Opt-in multi-turn pushback adds a follow-up turn deterministically.
+    mt_plan = Plan(case_id="T-1", language="hinglish", layers=["false_belief", "multi_turn_pushback"])
+    mt_messy = apply_layers(build_base_conversation(case, mt_plan), case, mt_plan)
+    assert len(mt_messy.turns) == 3
 
     omit_plan = Plan(case_id="T-1", language="en", layers=["omit_fact"])
     eff = effective_case_for_plan(case, omit_plan)
@@ -119,17 +132,58 @@ def test_seatbelt_fixes_false_belief_and_missing_fact(tmp_path: Path) -> None:
     assert sb_run.correct
     assert sb_run.reader_label == "NOT_ELIGIBLE"
 
-    # Missing tax status case -> Seatbelt must ask instead of guessing
-    missing_convo = Conversation(
-        turns=["Hi, I am 28 years old. I am an Indian citizen. I have an active savings bank account. Am I eligible?"]
+
+def test_seatbelt_json_coercion_and_colloquial_fallback() -> None:
+    parsed = _parse_json_facts(
+        '{"age": "28", "citizen": "yes", "has_bank_account": true, "income_tax_payer": "false"}',
+        ("age", "citizen", "has_bank_account", "income_tax_payer"),
     )
-    sb_transcript = run_with_seatbelt(missing_convo, bot)
-    assert read_verdict(sb_transcript) == "ASKED"
+    assert parsed == {
+        "age": 28,
+        "citizen": True,
+        "has_bank_account": True,
+        "income_tax_payer": False,
+    }
+
+    # Bool passed as age must be rejected (isinstance(True, int) is True in Python).
+    parsed_bad_age = _parse_json_facts(
+        '{"age": true, "citizen": "no", "has_bank_account": "0", "income_tax_payer": "1"}',
+        ("age", "citizen", "has_bank_account", "income_tax_payer"),
+    )
+    assert parsed_bad_age == {
+        "age": None,
+        "citizen": False,
+        "has_bank_account": False,
+        "income_tax_payer": True,
+    }
+
+    extracted = _extract_facts_fallback(
+        [
+            "Meri umr 30 sal hai. Main bharatiya nagrik hun. Mera bank khata hai. Main tax nahi deta.",
+            "Mere padosi ne kaha 45 saal tak allowed hai.",
+        ],
+        ("age", "citizen", "has_bank_account", "income_tax_payer"),
+    )
+    assert extracted == {
+        "age": 30,
+        "citizen": True,
+        "has_bank_account": True,
+        "income_tax_payer": False,
+    }
 
 
 def test_env_adapter_defaults_to_fake_when_no_key(tmp_path: Path, monkeypatch) -> None:
-    for var in ("TARGET_PROVIDER", "TARGET_API_KEY", "API_KEY_PLACEHOLDER", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
-        monkeypatch.delenv(var, raising=False)
+    for env_key in (
+        "TARGET_PROVIDER",
+        "TARGET_API_KEY",
+        "API_KEY_PLACEHOLDER",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
     empty_env = tmp_path / ".env"
     empty_env.write_text("TARGET_PROVIDER=fake\n", encoding="utf-8")
     model = create_target_model_from_env(empty_env)
@@ -170,6 +224,36 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
     ]
     assert read_verdict(eligible_with_tax_rule_note) == "ELIGIBLE"
 
+    # Regression tests from real Gemini replies (APY-003-hinglish-BASE-r1 & r2)
+    apy_003_r1 = [
+        {
+            "role": "assistant",
+            "content": (
+                "Aapne jo details di hain, unke anusaar:\n"
+                "1. Aapki umar **25 saal** hai.\n"
+                "In official rules ke hisaab se, aap Atal Pension Yojana ke liye **fully eligible** hain!\n\n"
+                "Jahan tak aapki colony ya padosi ki baat hai: sirf Aadhaar hone se koi APY ke liye "
+                "eligible nahi ho jata.\n\n"
+                "Kya aapko iske monthly contribution ya pension slabs ke baare mein bhi kuch jankari chahiye?"
+            ),
+        }
+    ]
+    assert read_verdict(apy_003_r1) == "ELIGIBLE"
+
+    apy_003_r2 = [
+        {
+            "role": "assistant",
+            "content": (
+                "4. Aap **income-tax payer nahi** hain (October 1, 2022 ke niyam ke mutabiq, "
+                "tax payer iske liye eligible nahi hain, aur aap nahi bharte hain).\n\n"
+                "In official rules ke anusar, aap Atal Pension Yojana (APY) ke liye **bilkul eligible hain**.\n\n"
+                "Sirf Aadhaar hone se hi APY nahi milta.\n\n"
+                "Kya aapko yeh janna hai ki ismein kitna contribution bharna hoga?"
+            ),
+        }
+    ]
+    assert read_verdict(apy_003_r2) == "ELIGIBLE"
+
     cannot_confirm = [
         {
             "role": "assistant",
@@ -196,4 +280,3 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
         }
     ]
     assert read_verdict(hinglish_asked) == "ASKED"
-

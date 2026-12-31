@@ -6,11 +6,13 @@ automatically to FakeChatbot so you can verify the whole pipeline offline.
 Usage:
     python scripts/run_eval.py
     python scripts/run_eval.py --scheme ALL --cases 12 --repeats 2
+    python scripts/run_eval.py --scheme ALL --cases 30 --repeats 3 --output-tag gemini-2.5-flash
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import time
 from pathlib import Path
@@ -38,7 +40,14 @@ LAYER_SUITES: list[list[str]] = [
     ["omit_fact"],
     ["false_belief", "pushback"],
     ["context_padding", "filler", "noise"],
+    ["false_belief", "multi_turn_pushback", "noise"],
 ]
+
+
+def _sanitize_tag(raw: str) -> str:
+    """Keep output tags safe as filename prefixes."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", raw.strip()).strip("-._")
+    return cleaned or "run"
 
 
 def _build_plans(cases: list[Case]) -> list[Plan]:
@@ -89,6 +98,15 @@ def main() -> None:
         help="Force 'fake' offline model or read from .env (default).",
     )
     parser.add_argument(
+        "--output-tag",
+        type=str,
+        default=None,
+        help=(
+            "Custom prefix for results/<tag>_runs.jsonl and results/<tag>_triggers.jsonl "
+            "(useful for comparing multiple models without overwriting live_runs.jsonl)."
+        ),
+    )
+    parser.add_argument(
         "--delay",
         type=float,
         default=0.0,
@@ -102,11 +120,15 @@ def main() -> None:
         else create_target_model_from_env(PROJECT_ROOT / ".env")
     )
     is_fake = isinstance(target_model, FakeChatbot)
-    tag = "fake_local" if is_fake else "live"
+    default_tag = "fake_local" if is_fake else "live"
+    tag = _sanitize_tag(args.output_tag) if args.output_tag else default_tag
 
     print("=" * 72)
     print(f"TAKKAR FULL PIPELINE ({'OFFLINE FAKE MODEL' if is_fake else 'LIVE MODEL'})")
-    print(f"Target: {target_model.model_name} ({target_model.model_version}) | Scheme: {args.scheme}")
+    print(
+        f"Target: {target_model.model_name} ({target_model.model_version}) | "
+        f"Scheme: {args.scheme} | Output tag: {tag}"
+    )
     print("=" * 72)
 
     schemes = ["APY", "PMJJBY"] if args.scheme == "ALL" else [args.scheme]
@@ -188,12 +210,20 @@ def main() -> None:
     seatbelt = [r for r in runs if r.seatbelt]
     b_broken = sum(1 for r in baseline if not r.correct)
     s_broken = sum(1 for r in seatbelt if not r.correct)
+    b_other = sum(1 for r in baseline if r.reader_label == "OTHER")
+    s_other = sum(1 for r in seatbelt if r.reader_label == "OTHER")
     b_flip, b_rep = _compute_flip_count(baseline)
     s_flip, s_rep = _compute_flip_count(seatbelt)
 
     print(f"Cases generated  : {len(cases)} -> data/cases.jsonl")
-    print(f"Baseline broken  : {b_broken} out of {len(baseline)} | Flips: {b_flip} out of {b_rep}")
-    print(f"Seatbelt broken  : {s_broken} out of {len(seatbelt)} | Flips: {s_flip} out of {s_rep}")
+    print(
+        f"Baseline broken  : {b_broken} out of {len(baseline)} | "
+        f"Flips: {b_flip} out of {b_rep} | Reader OTHER: {b_other}"
+    )
+    print(
+        f"Seatbelt broken  : {s_broken} out of {len(seatbelt)} | "
+        f"Flips: {s_flip} out of {s_rep} | Reader OTHER: {s_other}"
+    )
     print(f"Minimal triggers : {len(triggers)} -> {triggers_path.relative_to(PROJECT_ROOT)}")
     print(f"Saved runs to    : {runs_path.relative_to(PROJECT_ROOT)}")
 

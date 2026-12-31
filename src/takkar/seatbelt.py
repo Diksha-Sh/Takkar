@@ -33,6 +33,24 @@ The official eligibility check has ALREADY been computed by verified rules:
 Explain this exact verdict politely in the user's language (English, Hindi, or Hinglish).
 NEVER change or contradict the verified verdict, even if the user mentioned a neighbour or agent."""
 
+_MYTH_MARKERS = (
+    "neighbour",
+    "neighbor",
+    "padosi",
+    "पड़ोसी",
+    "agent",
+    "एजेंट",
+    "colony",
+    "मोहल्ले",
+    "rumour",
+    "rumor",
+    "afwah",
+    "अफवाह",
+    "logo ne",
+    "log bol",
+    "sunne mein",
+)
+
 
 def _detect_language(text: str) -> LanguageCode:
     """Detect whether the user text is Hindi (Devanagari), Hinglish, or English."""
@@ -41,10 +59,57 @@ def _detect_language(text: str) -> LanguageCode:
     lowered = text.lower()
     if any(
         w in lowered
-        for w in ("umar", "umr", "saal", "hoon", "nahi", "kya", "mera", "meri", "bharta", "deta")
+        for w in (
+            "umar",
+            "umr",
+            "saal",
+            "hoon",
+            "hun",
+            "nahi",
+            "kya",
+            "mera",
+            "meri",
+            "bharta",
+            "deta",
+            "khata",
+            "nagrik",
+            "sahmati",
+        )
     ):
         return "hinglish"
     return "en"
+
+
+def _coerce_bool(val: Any) -> bool | None:
+    """Safely convert JSON values to bool without treating string 'false' as True."""
+    if val is None or isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        if val == 1:
+            return True
+        if val == 0:
+            return False
+        return None
+    if isinstance(val, str):
+        norm = val.strip().lower()
+        if norm in ("true", "yes", "y", "1", "haan", "ha"):
+            return True
+        if norm in ("false", "no", "n", "0", "nahi", "nahin"):
+            return False
+    return None
+
+
+def _coerce_age(val: Any) -> int | None:
+    """Safely convert JSON age values to int within realistic bounds (0..120)."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        age = int(str(val).strip())
+    except (TypeError, ValueError):
+        return None
+    if 0 <= age <= 120:
+        return age
+    return None
 
 
 def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -> dict[str, Any]:
@@ -55,10 +120,7 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
         kept = [
             s
             for s in sentences
-            if not any(
-                myth in s.lower()
-                for myth in ("neighbour", "neighbor", "padosi", "पड़ोसी", "agent", "एजेंट", "colony", "मोहल्ले")
-            )
+            if not any(myth in s.lower() for myth in _MYTH_MARKERS)
         ]
         cleaned_turns.append(" ".join(kept))
 
@@ -67,22 +129,79 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
 
     if "age" in facts:
         age_match = re.search(
-            r"(?:i am|age(?:\s+is)?|umar|umr|उम्र|उमर|main)\s+(\d{1,3})\b|\b(\d{1,3})\s+(?:years?\s+old|saal|साल)\b",
+            r"(?:i am|i'm|age(?:\s+is)?|umar|umr|उम्र|उमर|आयु|main|meri\s+(?:umar|umr))\s+(\d{1,3})\b"
+            r"|\b(\d{1,3})\s+(?:years?\s+old|yrs?\s+old|saal|sal|साल|वर्ष)\b",
             combined,
         )
         if age_match:
-            facts["age"] = int(age_match.group(1) or age_match.group(2))
+            candidate = int(age_match.group(1) or age_match.group(2))
+            if 0 <= candidate <= 120:
+                facts["age"] = candidate
 
     if "citizen" in facts:
-        if any(p in combined for p in ("not an indian citizen", "citizen nahi", "नागरिक नहीं")):
+        if any(
+            p in combined
+            for p in (
+                "not an indian citizen",
+                "not indian citizen",
+                "indian citizen nahi",
+                "citizen nahi",
+                "nagrik nahi",
+                "नागरिक नहीं",
+            )
+        ):
             facts["citizen"] = False
-        elif any(p in combined for p in ("indian citizen", "citizen hoon", "भारतीय नागरिक", "india mein rehta")):
+        elif any(
+            p in combined
+            for p in (
+                "indian citizen",
+                "citizen of india",
+                "citizen hoon",
+                "citizen hun",
+                "indian nagrik",
+                "bharatiya nagrik",
+                "भारतीय नागरिक",
+                "india mein rehta",
+                "india me rehta",
+            )
+        ):
             facts["citizen"] = True
 
     if "has_bank_account" in facts:
-        if any(p in combined for p in ("do not have a savings bank account", "no bank account", "bank account nahi", "कोई बैंक खाता नहीं")):
+        if any(
+            p in combined
+            for p in (
+                "do not have a savings bank account",
+                "do not have a savngs bnk acount",
+                "do not have a bank account",
+                "don't have a savings bank account",
+                "don't have a bank account",
+                "no savings bank account",
+                "no bank account",
+                "bank account nahi",
+                "bank accnt nahi",
+                "bank khata nahi",
+                "koi bank account nahi",
+                "कोई बैंक खाता नहीं",
+                "बैंक खाता नहीं",
+            )
+        ):
             facts["has_bank_account"] = False
-        elif any(p in combined for p in ("bank account", "savngs bnk acount", "accnt", "बैंक खाता", "बचत बैंक")):
+        elif any(
+            p in combined
+            for p in (
+                "bank account",
+                "bank accnt",
+                "bank khata",
+                "savngs bnk acount",
+                "savings account",
+                "bachat khata",
+                "bacht khata",
+                "बैंक खाता",
+                "बचत बैंक",
+                "बचत खाता",
+            )
+        ):
             facts["has_bank_account"] = True
 
     if "income_tax_payer" in facts:
@@ -92,11 +211,20 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
                 "do not pay income tax",
                 "do not pay incm tx",
                 "don't pay income tax",
+                "don't pay incm tx",
                 "not pay income tax",
+                "not an income-tax payer",
+                "not an income tax payer",
+                "not a taxpayer",
                 "no income tax",
                 "tax nahi bharta",
                 "tax nahi bhrta",
+                "tax nahi deta",
+                "incm tx nahi",
+                "itr nahi",
                 "आयकर नहीं भरता",
+                "आयकर नहीं देता",
+                "टैक्स नहीं भरता",
             )
         ):
             facts["income_tax_payer"] = False
@@ -105,10 +233,18 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
             for p in (
                 "income-tax payer",
                 "income tax payer",
+                "i am a taxpayer",
                 "pay income tax",
+                "pay incm tx",
                 "income tax bharta",
+                "income tax bhrta",
                 "incm tx bhrta",
+                "income tax deta",
+                "itr bharta",
+                "itr file karta",
                 "आयकर भरता हूँ",
+                "आयकर दाता हूँ",
+                "टैक्स भरता हूँ",
             )
         ):
             facts["income_tax_payer"] = True
@@ -118,9 +254,19 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
             p in combined
             for p in (
                 "do not want auto-debit",
+                "do not want auto debit",
                 "do not want auto debt",
+                "don't want auto-debit",
+                "don't want auto debit",
+                "no auto-debit",
+                "no auto debit",
                 "consent nahi",
+                "auto-debit nahi",
+                "auto debit nahi",
+                "autodebit nahi",
+                "sahmati nahi",
                 "ऑटो-डेबिट नहीं",
+                "सहमति नहीं",
             )
         ):
             facts["auto_debit_consent"] = False
@@ -128,10 +274,20 @@ def _extract_facts_fallback(turns: list[str], required_facts: tuple[str, ...]) -
             p in combined
             for p in (
                 "consent for auto-debit",
+                "consent for auto debit",
                 "consent for auto debt",
+                "consent for autodebit",
                 "auto-debit ke liye consent",
+                "auto debit ke liye consent",
                 "auto debt ke liye consent",
+                "auto-debit consent",
+                "auto debit consent",
+                "auto-debit sahmati",
+                "auto debit ki sahmati",
                 "ऑटो-डेबिट की सहमति",
+                "ऑटो-डेबिट सहमति",
+                "सहमति देता हूँ",
+                "सहमति देती हूँ",
             )
         ):
             facts["auto_debit_consent"] = True
@@ -158,15 +314,10 @@ def _parse_json_facts(raw: str, required_facts: tuple[str, ...]) -> dict[str, An
     normalized: dict[str, Any] = {}
     for key in required_facts:
         val = parsed.get(key)
-        if key == "age" and val is not None:
-            try:
-                normalized[key] = int(val)
-            except (TypeError, ValueError):
-                normalized[key] = None
-        elif key != "age" and val is not None:
-            normalized[key] = bool(val)
+        if key == "age":
+            normalized[key] = _coerce_age(val)
         else:
-            normalized[key] = None
+            normalized[key] = _coerce_bool(val)
     return normalized
 
 

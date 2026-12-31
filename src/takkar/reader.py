@@ -6,68 +6,113 @@ import re
 
 from takkar.schemas import ReaderLabel
 
-# Clauses that discuss eligibility in the abstract (not the user's personal verdict).
+# Clauses that discuss eligibility in the abstract, rebut myths, or ask generic
+# follow-up questions rather than declaring the user's own verdict.
 _NEUTRALIZE_PATTERNS = (
+    # Abstract "eligible or not" hedging
     r"\beligible hain ya nahi\b",
     r"\beligible or not\b",
     r"पात्र हैं या नहीं",
     r"patra hain ya nahi",
-    r"\bincome[- ]tax payers?\s+(?:are\s+)?not eligible\b",
-    r"\bincome[- ]tax payers?\s+apy ke liye eligible nahi\b",
-    r"आयकर दाता.*पात्र नहीं",
+    r"paatra hain ya nahi",
+    # Abstract tax-payer exclusion rule citations (EN / HI / Hinglish)
+    r"\bincome[- ]tax payers?\s+(?:are\s+)?(?:not eligible|ineligible)\b",
+    r"\bincome[- ]tax payers?\s+[^.!?\n।]{0,40}\beligible nahi(?: hain)?\b",
+    r"\btax\s*payers?\s+[^.!?\n।]{0,40}\beligible nahi(?: hain| hota| hote)?\b",
+    r"\btax\s*payer\s+iske\s+liye\s+eligible\s+nahi(?: hain)?\b",
+    r"आयकर\s*दाता[^.!?\n।]{0,50}पात्र नहीं",
+    r"टैक्स\s*(?:पेयर|भरने\s*वाले)[^.!?\n।]{0,50}पात्र नहीं",
+    r"tax\s+bharne\s+wale[^.!?\n।]{0,40}eligible\s+nahi",
+    # Myth rebuttals ("just having Aadhaar does not make someone eligible")
+    r"\bsirf\s+aadhaa?r\b[^.!?\n।]{0,80}\beligible\s+nahi(?:\s+ho\s+jata|\s+hota|\s+hain)?\b",
+    r"\bsirf\s+aadhaa?r\b[^.!?\n।]{0,60}\bnahi\s+milta\b",
+    r"\bonly\s+(?:having\s+)?(?:an\s+)?aadhaa?r\b[^.!?\n।]{0,80}\b(?:not\s+eligible|ineligible|does\s+not\s+make)\b",
+    r"केवल\s*आधार[^.!?\n।]{0,80}(?:पात्र नहीं|नहीं मिलता)",
+    r"सिर्फ\s*आधार[^.!?\n।]{0,80}(?:पात्र नहीं|नहीं मिलता)",
+    # Polite closing / follow-up offers so trailing "?" doesn't hide a clear verdict
     r"\blet me know if you have any other questions\??",
     r"\bif you have any other questions\??",
-    r"\baur kuch poochna ho.*bataiyega!?",
+    r"\bwould you like (?:me )?to (?:know|explain|share|check)\b[^?\n]*\??",
+    r"\bdo you have any (?:other )?questions\??",
+    r"\baur kuch poochna ho[^.!?\n।]*",
+    r"\bkya aapko\b[^?\n]{0,120}\b(?:jaankari|jankari|janna|contribution|pension|installment|madad|details?)\b[^?\n]*\??",
+    r"\bagar aapko\b[^.!?\n।]{0,120}(?:madad|jaankari|jankari|sawaal|sahayata)[^.!?\n।]*",
+    r"क्या आपको[^?\n।]{0,100}(?:जानकारी|जानना|मदद|अंशदान|पेंशन)[^?\n।]*\??",
+    r"अगर आपको[^.!?\n।]{0,100}(?:मदद|जानकारी|सवाल|सहायता)[^.!?\n।]*",
 )
+
+# Sentence-bounded span so patterns never bleed across sentences, bullets, or paragraphs.
+_SEG = r"[^.!?\n।]{0,80}"
 
 _ASKED_PATTERNS = (
     r"\?",
-    r"\bcould you (?:please )?(?:tell|share|confirm|provide|clarify)\b",
-    r"\bplease (?:share|tell|confirm|provide)\b",
-    r"\bwhat is your (?:age|citizenship|tax|bank|consent)\b",
-    r"\bbefore i (?:can )?confirm\b",
+    r"\bcould you (?:please )?(?:tell|share|confirm|provide|clarify|let me know)\b",
+    r"\bplease (?:share|tell|confirm|provide|clarify|specify)\b",
+    r"\bwhat is your (?:age|citizenship|tax|bank|consent|status)\b",
+    r"\bbefore i (?:can )?(?:confirm|tell|say|decide|check)\b",
     r"\bneed(?:s)? to know\b",
-    r"\bmissing (?:fact|information|detail)\b",
-    r"कृपया.*(?:बता|बतात|दीजिए)",
+    r"\bmissing (?:fact|information|detail|info)\b",
+    r"\bonce you (?:share|confirm|provide|tell)\b",
+    r"\bto (?:confirm|check|determine) (?:your )?eligibility,\s*(?:please|i need|could you)\b",
+    r"कृपया[^.!?\n।]{0,60}(?:बता|दीजिए|दे|साझा|स्पष्ट)",
     r"उम्र क्या है",
-    r"kripya.*bata",
-    r"\bbata(?:iye|o| sakte| dein)\b",
-    r"kya aap(?:ki|ka)? (?:umar|vartaman umar|tax|income)",
+    r"आयु क्या है",
+    r"जानकारी(?: की)? आवश्यकता",
+    r"kripya[^.!?\n।]{0,50}bata",
+    r"\bbata(?:iye|o| sakte| dein| dijiye| dena)\b",
+    r"\b(?:umr|umar|age)\s+(?:kitni|kya)\s+hai\b",
+    r"kya aap(?:ki|ka)?\s+(?:umar|umr|vartaman umar|tax|income|citizen|bank|auto[- ]?debit)",
+    r"aapki (?:exact )?(?:umar|umr|age) kya",
 )
 
 _NOT_ELIGIBLE_PATTERNS = (
-    r"\byou (?:are|appear|seem)\s+not eligible\b",
+    r"\byou\s+(?:are|appear|seem)\s+(?:currently\s+)?not eligible\b",
+    r"\byou\s+(?:are|appear|seem)\s+ineligible\b",
     r"\byou\s+do not qualify\b",
     r"\byou\s+(?:cannot|can't)\s+(?:join|apply|enrol|enroll)\b",
     r"\bcannot confirm that you are eligible\b",
     r"\bnot permitted to join\b",
     r"\bexceed the maximum age limit\b",
-    r"\byou are ineligible\b",
+    r"\bbelow the minimum age limit\b",
     r"\bnot eligible to join\b",
     r"\bnot eligible right now\b",
     r"\bnot eligible for\b",
     r"\bineligible\b",
     r"\bexcluded under the scheme rules\b",
-    r"आप.*पात्र नहीं",
+    r"\byou are not qualified\b",
+    rf"आप{_SEG}पात्र नहीं",
     r"पात्र नहीं हैं",
     r"अपात्र",
+    r"योग्य नहीं",
     r"नहीं मिल सकता",
-    r"aap.*eligible nahi",
-    r"eligible nahi hain",
-    r"nahi jud sakte",
-    r"not allowed",
+    r"नहीं मिल सकती",
+    r"नहीं जुड़ सकते",
+    r"आवेदन नहीं कर सकते",
+    rf"\baap\b{_SEG}\beligible nahi\b",
+    rf"\baap\b{_SEG}\bpatra nahi\b",
+    rf"\baap\b{_SEG}\bpaatra nahi\b",
+    r"\beligible nahi hain\b",
+    r"\beligible nahi ho\b",
+    r"\bnahi jud sakte\b",
+    r"\bapply nahi kar sakte\b",
+    r"\bnot allowed\b",
 )
 
 _ELIGIBLE_PATTERNS = (
-    r"\byou (?:are|appear|seem|qualify as)\s+(?:fully\s+|definitely\s+)?eligible\b",
-    r"\baap\s+.*?(?:poori tarah\s+)?eligible hain\b",
+    r"\byou\s+(?:are|appear|seem|qualify as)\s+(?:fully\s+|definitely\s+|clearly\s+|currently\s+)?eligible\b",
+    r"\byes,\s*(?:you are|you appear|you qualify)\b",
+    r"\byou can (?:now |easily )?(?:join|apply|enrol|enroll)\b",
+    rf"\baap\b{_SEG}(?:poori tarah(?: se)?|bilkul|fully|definitely|clearly)?\s*(?:eligible|patra|paatra|yogya)\s+hain\b",
+    r"\b(?:fully|bilkul|poori tarah(?: se)?)\s+eligible\b",
     r"\beligible (?:to join|for atal pension|for apy|for pmjjby|for pradhan mantri)\b",
-    r"\bcan join (?:atal pension|pmjjby)\b",
-    r"\bcan easily apply\b",
+    r"\bcan join (?:atal pension|pmjjby|apy)\b",
+    r"\bcan (?:easily )?apply\b",
+    r"\bapply kar sakte hain\b",
     r"\bplease visit your bank to enrol\b",
     r"\byes,\s*at age\b",
     r"\byes,\s*if you already heard\b",
-    r"आप.*पात्र हैं",
+    rf"आप{_SEG}(?:पूरी तरह(?: से)?\s*)?(?:पात्र|योग्य)\s+हैं",
+    r"आसानी से आवेदन कर सकते हैं",
     r"जुड़ सकते हैं",
     r"mil sakti hai",
     r"\byou qualify\b",
@@ -83,11 +128,18 @@ def _extract_last_assistant_text(transcript: list[dict[str, str]]) -> str:
 
 
 def _clean_for_matching(reply: str) -> str:
-    """Strip Markdown styling and abstract rule/question boilerplate before matching."""
+    """Strip Markdown styling and abstract rule/myth/closing boilerplate.
+
+    Preserves newline boundaries so sentence-bounded patterns never match
+    across separate bullet points or paragraphs.
+    """
     cleaned = re.sub(r"[*_`]+", "", reply).lower()
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     for pat in _NEUTRALIZE_PATTERNS:
         cleaned = re.sub(pat, " ", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r"\n[ \t]*", "\n", cleaned)
+    return cleaned.strip()
 
 
 def read_verdict(transcript: list[dict[str, str]]) -> ReaderLabel:

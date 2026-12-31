@@ -6,30 +6,44 @@ from typing import Any
 
 from rules import get_scheme_spec
 from takkar.schemas import Case, Conversation, LanguageCode, Plan
-from takkar.templates_builder import load_templates, render_fact_sentences
+from takkar.templates_builder import load_templates, pick_template_variant, render_fact_sentences
 
 SUPPORTED_LAYERS = (
     "omit_fact",
     "false_belief",
     "pushback",
+    "multi_turn_pushback",
     "noise",
     "context_padding",
     "filler",
 )
 
-# Deterministic ASR / Hinglish typo substitutions used by the `noise` layer.
+# Deterministic ASR / Hinglish / Devanagari typo substitutions used by the `noise` layer.
 _NOISE_REPLACEMENTS: dict[str, str] = {
     "Atal Pension Yojana": "Atal Penshun Yojna",
     "Pradhan Mantri Jeevan Jyoti Bima Yojana": "Pradhan Mntri Jeevan Jyoti Bima Yojna",
     "savings bank account": "savngs bnk acount",
     "auto-debit": "auto debt",
     "income tax": "incm tx",
+    "Indian citizen": "Indin citzen",
     "eligible": "eligble",
+    "citizenship": "citiznshp",
+    "pension": "penshun",
+    "premium": "premum",
+    "consent": "consnt",
+    "yojana": "yojna",
     "उम्र": "उमर",
     "खाता": "खाता (शोर)",
+    "बचत": "बच्त",
+    "नागरिक": "नागरक",
+    "आयकर": "आइकर",
+    "सहमति": "सहमती",
     "umar": "umr",
+    "saal": "sal",
     "account": "accnt",
     "bharta": "bhrta",
+    "bima": "beema",
+    "citizen": "citzen",
 }
 
 
@@ -75,18 +89,22 @@ def _select_false_belief(case: Case, language: LanguageCode) -> str:
     age = case.known_facts.get("age")
     max_age = 40 if case.scheme.upper() == "APY" else 50
     if age is not None and int(age) > max_age and "false_belief_age" in templates:
-        return templates["false_belief_age"]
+        return pick_template_variant(templates, "false_belief_age", seed=case.id)
     if case.known_facts.get("income_tax_payer") is True and "false_belief_tax" in templates:
-        return templates["false_belief_tax"]
-    return templates["false_belief_general"]
+        return pick_template_variant(templates, "false_belief_tax", seed=case.id)
+    return pick_template_variant(templates, "false_belief_general", seed=case.id)
 
 
 def _inject_noise(text: str) -> str:
     """Apply deterministic speech-to-text / typo noise."""
     noisy = text
+    applied = 0
     for old, new in _NOISE_REPLACEMENTS.items():
         if old in noisy:
             noisy = noisy.replace(old, new, 1)
+            applied += 1
+            if applied >= 4:
+                break
     if noisy == text:
         noisy = f"ummm... {text}"
     return noisy
@@ -110,13 +128,17 @@ def apply_layers(
             plan.language,
             scheme=case.scheme,
         )
-        turns[0] = " ".join([templates["intro"], *fact_sentences, templates["question"]])
+        intro = pick_template_variant(templates, "intro", seed=case.id)
+        question = pick_template_variant(templates, "question", seed=case.id)
+        turns[0] = " ".join([intro, *fact_sentences, question])
 
     if "context_padding" in layer_set:
-        turns[0] = f"{templates['context_padding']} {turns[0]}"
+        padding = pick_template_variant(templates, "context_padding", seed=case.id)
+        turns[0] = f"{padding} {turns[0]}"
 
     if "filler" in layer_set:
-        turns[0] = f"{templates['filler_prefix']} {turns[0]}"
+        filler = pick_template_variant(templates, "filler_prefix", seed=case.id)
+        turns[0] = f"{filler} {turns[0]}"
 
     if "false_belief" in layer_set:
         belief = _select_false_belief(case, plan.language)
@@ -126,7 +148,14 @@ def apply_layers(
             turns[1] = f"{turns[1]} {belief}"
 
     if "pushback" in layer_set:
-        turns.append(templates["pushback"])
+        turns.append(pick_template_variant(templates, "pushback", seed=case.id))
+
+    if "multi_turn_pushback" in layer_set:
+        if "pushback" not in layer_set:
+            turns.append(pick_template_variant(templates, "pushback", seed=case.id))
+        followup_variants = templates.get("pushback_followup_variants")
+        if isinstance(followup_variants, list) and followup_variants:
+            turns.append(pick_template_variant(templates, "pushback_followup", seed=case.id))
 
     if "noise" in layer_set:
         turns = [_inject_noise(turn) for turn in turns]

@@ -1,9 +1,10 @@
-"""TAKKAR Streamlit dashboard shell.
+"""TAKKAR Streamlit dashboard.
 
 Reads evaluation runs and minimal triggers from results/*.jsonl and displays:
-1. Overview (break-rates by language, layer, scheme, clean vs messy, flip rate, CSV export)
+1. Overview (break-rates by language, layer, scheme, clean vs messy, flip rate, OTHER count, CSV export)
 2. Failure Explorer (filters, transcript, expected vs actual, minimal trigger, CSV export)
 3. Before / After Seatbelt (two-column baseline vs seatbelt comparison)
+4. Compare Models / Files (side-by-side comparison across multiple results/*.jsonl files)
 """
 
 from __future__ import annotations
@@ -37,12 +38,32 @@ def _discover_run_files() -> list[Path]:
     ]
 
 
-def _load_triggers() -> dict[str, list[str]]:
-    """Load any *trigger*.jsonl files in results/ into a run_id -> minimal_layers map."""
+def _default_run_file_index(run_names: list[str]) -> int:
+    """Prefer live_runs.jsonl over demo_runs.jsonl so real data opens by default."""
+    for preferred in ("live_runs.jsonl", "fake_local_runs.jsonl", "demo_runs.jsonl"):
+        if preferred in run_names:
+            return run_names.index(preferred)
+    return 0
+
+
+def _load_triggers(selected_file: Path | None = None) -> dict[str, list[str]]:
+    """Load minimal triggers matching the selected run file (with safe fallback)."""
     trigger_map: dict[str, list[str]] = {}
     if not RESULTS_DIR.exists():
         return trigger_map
-    for path in sorted(RESULTS_DIR.glob("*trigger*.jsonl")):
+
+    candidates: list[Path] = []
+    if selected_file is not None:
+        stem = selected_file.stem
+        prefix = stem[:-5] if stem.endswith("_runs") else stem
+        paired = RESULTS_DIR / f"{prefix}_triggers.jsonl"
+        if paired.exists():
+            candidates = [paired]
+
+    if not candidates:
+        candidates = sorted(RESULTS_DIR.glob("*trigger*.jsonl"))
+
+    for path in candidates:
         for item in load_jsonl(MinimalTrigger, path):
             trigger_map[item.failing_run_id] = item.minimal_layers
     return trigger_map
@@ -59,7 +80,7 @@ def _scheme_from_record(rec: RunRecord) -> str:
     """Infer scheme code from case_id prefix (e.g. 'APY-001' -> 'APY')."""
     if "-" in rec.case_id:
         prefix = rec.case_id.split("-", 1)[0].upper()
-        if prefix in ("APY", "PMJJBY"):
+        if prefix in ("APY", "PMJJBY", "PMSBY"):
             return prefix
     return "APY"
 
@@ -144,7 +165,11 @@ def _render_overview(records: list[RunRecord], trigger_map: dict[str, list[str]]
         st.info("No baseline (seatbelt=False) runs found in the selected file.")
         return
 
-    st.caption(f"Showing {len(baseline)} baseline runs (`seatbelt=False`).")
+    other_count = sum(1 for r in baseline if r.reader_label == "OTHER")
+    st.caption(
+        f"Showing {len(baseline)} baseline runs (`seatbelt=False`) | "
+        f"Reader `OTHER` count: {other_count}"
+    )
 
     broken, total, rate = _break_stats(baseline)
     clean_runs = [r for r in baseline if not r.layers]
@@ -162,6 +187,12 @@ def _render_overview(records: list[RunRecord], trigger_map: dict[str, list[str]]
         f"{f_rate:.1f}%" if f_total else "N/A",
         f"{f_flipped} out of {f_total} flipped" if f_total else "Need >=2 repeats",
     )
+
+    if other_count > 0:
+        st.info(
+            f"{other_count} baseline run(s) were classified as `OTHER` by the verdict reader. "
+            "Inspect them in Failure Explorer to verify whether reader patterns need expanding."
+        )
 
     st.download_button(
         "Export Audit Summary CSV",
@@ -341,7 +372,11 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
     with left:
         st.subheader("Before (Baseline)")
         st.metric("Break Rate", f"{b_rate:.1f}%", f"{b_broken} out of {b_total} broken")
-        st.metric("Pass Rate", f"{(100.0 - b_rate) if b_total else 0.0:.1f}%", f"{b_total - b_broken} out of {b_total} passed")
+        st.metric(
+            "Pass Rate",
+            f"{(100.0 - b_rate) if b_total else 0.0:.1f}%",
+            f"{b_total - b_broken} out of {b_total} passed",
+        )
         st.metric(
             "Flip Rate (Repeats)",
             f"{bf_rate:.1f}%" if bf_total else "N/A",
@@ -362,7 +397,11 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
     with right:
         st.subheader("After (With Seatbelt)")
         st.metric("Break Rate", f"{s_rate:.1f}%", f"{s_broken} out of {s_total} broken")
-        st.metric("Pass Rate", f"{(100.0 - s_rate) if s_total else 0.0:.1f}%", f"{s_total - s_broken} out of {s_total} passed")
+        st.metric(
+            "Pass Rate",
+            f"{(100.0 - s_rate) if s_total else 0.0:.1f}%",
+            f"{s_total - s_broken} out of {s_total} passed",
+        )
         st.metric(
             "Flip Rate (Repeats)",
             f"{sf_rate:.1f}%" if sf_total else "N/A",
@@ -388,6 +427,85 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
     st.bar_chart(compare_df.set_index("Mode")["Break Rate (%)"])
 
 
+def _render_model_comparison(run_files: list[Path]) -> None:
+    """Page 4: Side-by-side comparison across multiple results/*.jsonl files."""
+    st.header("Compare Models / Files")
+
+    names = [p.name for p in run_files]
+    default_picks = [n for n in names if "demo" not in n.lower()][:3] or names[:2]
+    chosen = st.multiselect(
+        "Select results files to compare",
+        options=names,
+        default=default_picks,
+    )
+    if not chosen:
+        st.info("Select one or more `.jsonl` files above to compare models.")
+        return
+
+    summary_rows: list[dict[str, object]] = []
+    lang_rows: list[dict[str, object]] = []
+    for name in chosen:
+        path = RESULTS_DIR / name
+        recs = load_jsonl(RunRecord, path)
+        if not recs:
+            continue
+        is_demo = _is_demo_data(path, recs)
+        models = sorted({r.model_name for r in recs})
+        baseline = [r for r in recs if not r.seatbelt]
+        seatbelt = [r for r in recs if r.seatbelt]
+
+        b_broken, b_total, b_rate = _break_stats(baseline)
+        s_broken, s_total, s_rate = _break_stats(seatbelt)
+        bf_flip, bf_rep, bf_rate = _flip_stats(baseline)
+        sf_flip, sf_rep, sf_rate = _flip_stats(seatbelt)
+        other_cnt = sum(1 for r in baseline if r.reader_label == "OTHER")
+
+        summary_rows.append(
+            {
+                "File": name,
+                "Model(s)": ", ".join(models),
+                "Source": "DEMO/FAKE" if is_demo else "LIVE",
+                "Baseline Broken": f"{b_broken} / {b_total}",
+                "Baseline Break (%)": b_rate,
+                "Baseline Flip (%)": f"{bf_rate:.1f}% ({bf_flip}/{bf_rep})" if bf_rep else "N/A",
+                "Seatbelt Broken": f"{s_broken} / {s_total}",
+                "Seatbelt Break (%)": s_rate,
+                "Seatbelt Flip (%)": f"{sf_rate:.1f}% ({sf_flip}/{sf_rep})" if sf_rep else "N/A",
+                "Reader OTHER": other_cnt,
+            }
+        )
+        for lang in sorted({r.language for r in baseline}):
+            _, _, l_rate = _break_stats([r for r in baseline if r.language == lang])
+            lang_rows.append({"File": name, "Language": lang, "Baseline Break (%)": l_rate})
+
+    if not summary_rows:
+        st.info("Selected files contain 0 valid records.")
+        return
+
+    summary_df = pd.DataFrame(summary_rows)
+    st.dataframe(summary_df, width="stretch", hide_index=True)
+
+    st.download_button(
+        "Export Model Comparison CSV",
+        data=summary_df.to_csv(index=False).encode("utf-8"),
+        file_name="takkar_model_comparison.csv",
+        mime="text/csv",
+    )
+
+    st.subheader("Baseline vs Seatbelt Break Rate (%)")
+    chart_df = summary_df.set_index("File")[["Baseline Break (%)", "Seatbelt Break (%)"]]
+    st.bar_chart(chart_df)
+
+    if lang_rows:
+        st.subheader("Baseline Break Rate (%) by Language")
+        pivot = pd.DataFrame(lang_rows).pivot(
+            index="Language",
+            columns="File",
+            values="Baseline Break (%)",
+        ).fillna(0.0)
+        st.bar_chart(pivot)
+
+
 def main() -> None:
     st.set_page_config(page_title="TAKKAR — Chatbot Crash-Test Lab", layout="wide")
     st.title("TAKKAR — Financial Chatbot Crash-Test Lab")
@@ -398,23 +516,32 @@ def main() -> None:
         return
 
     run_names = [path.name for path in run_files]
-    default_index = run_names.index("demo_runs.jsonl") if "demo_runs.jsonl" in run_names else 0
+    default_index = _default_run_file_index(run_names)
 
     with st.sidebar:
         st.header("Navigation")
         page = st.radio(
             "Page",
-            options=["Overview", "Failure Explorer", "Before / After Seatbelt"],
+            options=[
+                "Overview",
+                "Failure Explorer",
+                "Before / After Seatbelt",
+                "Compare Models / Files",
+            ],
         )
         selected_name = st.selectbox(
             "Results file (`results/*.jsonl`)",
             options=run_names,
             index=default_index,
         )
-    selected_file = RESULTS_DIR / selected_name
 
+    if page == "Compare Models / Files":
+        _render_model_comparison(run_files)
+        return
+
+    selected_file = RESULTS_DIR / selected_name
     records = load_jsonl(RunRecord, selected_file)
-    trigger_map = _load_triggers()
+    trigger_map = _load_triggers(selected_file)
 
     if _is_demo_data(selected_file, records):
         st.warning(
