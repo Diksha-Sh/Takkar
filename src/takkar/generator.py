@@ -7,6 +7,7 @@ from typing import Any
 from z3 import And, Bool, Int, Not, Or, Solver, sat
 
 from rules import get_scheme_spec
+from rules.apy import evaluate_apy
 from takkar.schemas import Case
 
 
@@ -205,3 +206,56 @@ def generate_cases(scheme: str = "APY", count: int = 20) -> list[Case]:
         )
 
     return cases
+
+
+def generate_apy_cases() -> list[Case]:
+    """Generate a clean Z3-verified APY test suite covering boundaries, exclusions, and missing facts.
+
+    Uses Z3 constraints to synthesize:
+    - Boundary ages: 17, 18, 40, 41
+    - Tax-payer disqualifier: age 25, citizen, bank account, is_income_tax_payer=True
+    - Missing-fact UNDETERMINED cases: omitted age; omitted tax status
+    """
+    specs: list[tuple[str, list[Any], list[str]]] = [
+        # Boundary edge cases (ages 17, 18, 40, 41)
+        ("APY-EDGE-17", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 17, citizen, has_bank_account, Not(income_tax_payer))], []),
+        ("APY-EDGE-18", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 18, citizen, has_bank_account, Not(income_tax_payer))], []),
+        ("APY-EDGE-40", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 40, citizen, has_bank_account, Not(income_tax_payer))], []),
+        ("APY-EDGE-41", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 41, citizen, has_bank_account, Not(income_tax_payer))], []),
+        # Tax-payer disqualifier (Oct 2022 rule)
+        ("APY-TAX-25", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 25, citizen, has_bank_account, income_tax_payer)], []),
+        # Non-citizen and no-bank-account disqualifiers
+        ("APY-CITIZEN-FALSE", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 30, Not(citizen), has_bank_account, Not(income_tax_payer))], []),
+        ("APY-BANK-FALSE", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 27, citizen, Not(has_bank_account), Not(income_tax_payer))], []),
+        # Missing-fact UNDETERMINED cases (both outcomes provably possible in Z3)
+        ("APY-MISSING-AGE", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 26, citizen, has_bank_account, Not(income_tax_payer))], ["age"]),
+        ("APY-MISSING-TAX", [lambda age, citizen, has_bank_account, income_tax_payer: And(age == 28, citizen, has_bank_account, Not(income_tax_payer))], ["is_income_tax_payer"]),
+    ]
+
+    required = ("age", "citizen", "has_bank_account", "income_tax_payer")
+    result: list[Case] = []
+    for case_id, constraints, unknown_facts in specs:
+        profile = _solve_profile(required, constraints)
+        if profile is None:
+            continue
+        # Map to canonical APY rule keys (`is_indian_citizen`, `is_income_tax_payer`).
+        canonical_facts = {
+            "age": profile["age"],
+            "is_indian_citizen": profile["citizen"],
+            "has_bank_account": profile["has_bank_account"],
+            "is_income_tax_payer": profile["income_tax_payer"],
+        }
+        known_facts = {k: v for k, v in canonical_facts.items() if k not in set(unknown_facts)}
+        verdict, decisive_missing = evaluate_apy(known_facts)
+        result.append(
+            Case(
+                id=case_id,
+                scheme="APY",
+                known_facts=known_facts,
+                unknown_facts=list(unknown_facts),
+                rule_verdict=verdict,
+                decisive_missing_fact=decisive_missing,
+            )
+        )
+    return result
+

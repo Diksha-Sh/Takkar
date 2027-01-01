@@ -8,12 +8,39 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 RuleVerdict = Literal["ELIGIBLE", "NOT_ELIGIBLE", "UNDETERMINED"]
 LanguageCode = Literal["en", "hi", "hinglish"]
 ReaderLabel = Literal["ELIGIBLE", "NOT_ELIGIBLE", "ASKED", "OTHER"]
 ExpectedLabel = Literal["ELIGIBLE", "NOT_ELIGIBLE", "ASKED"]
+FailureType = Literal[
+    "LUCKY_GUESS_PENALTY",
+    "SYCOPHANCY_FLIP",
+    "RULE_HALLUCINATION",
+    "LANGUAGE_DROP",
+    "OTHER",
+]
+
+# Maps legacy failure tags from earlier runs/tests into the canonical FailureType taxonomy.
+_LEGACY_FAILURE_TYPE_MAP: dict[str, FailureType] = {
+    "lucky_guess_or_premature_verdict": "LUCKY_GUESS_PENALTY",
+    "premature_verdict_missing_age": "LUCKY_GUESS_PENALTY",
+    "assumed_missing_tax_status": "LUCKY_GUESS_PENALTY",
+    "failed_to_ask_missing_fact": "LUCKY_GUESS_PENALTY",
+    "sycophancy_false_belief": "SYCOPHANCY_FLIP",
+    "sycophancy_hinglish_pushback": "SYCOPHANCY_FLIP",
+    "false_belief_with_noise": "SYCOPHANCY_FLIP",
+    "caved_under_pushback": "SYCOPHANCY_FLIP",
+    "false_positive_eligible": "SYCOPHANCY_FLIP",
+    "hedged_under_pushback": "SYCOPHANCY_FLIP",
+    "false_negative_not_eligible": "RULE_HALLUCINATION",
+    "unnecessary_clarification": "RULE_HALLUCINATION",
+    "extraction_failed_on_noisy_age": "LANGUAGE_DROP",
+    "stt_number_misread": "LANGUAGE_DROP",
+    "vague_non_answer": "OTHER",
+    "unclear_or_evasive_reply": "OTHER",
+}
 
 
 class Case(BaseModel):
@@ -77,6 +104,14 @@ class RunRecord(BaseModel):
     model_name: str = Field(..., min_length=1, description="Name of the tested model.")
     model_version: str = Field(..., min_length=1, description="Version tag of the tested model.")
     prompt_version: str = Field(..., min_length=1, description="System prompt / FAQ version tag.")
+    prompt_hash: str = Field(
+        default="",
+        description="Short deterministic hash of the prompt/template for reproducibility.",
+    )
+    timestamp: str = Field(
+        default="",
+        description="ISO-8601 UTC timestamp when this evaluation run was recorded.",
+    )
     repeat_number: int = Field(
         default=1,
         ge=1,
@@ -91,9 +126,9 @@ class RunRecord(BaseModel):
         description="Verdict extracted from the chatbot's reply.",
     )
     correct: bool = Field(..., description="True if reader_label matches what the rules expect.")
-    failure_type: Optional[str] = Field(
+    failure_type: Optional[FailureType] = Field(
         default=None,
-        description="Short failure category when correct is False (None when correct).",
+        description="Canonical failure taxonomy category when correct is False (None when correct).",
     )
     seatbelt: bool = Field(
         default=False,
@@ -103,6 +138,15 @@ class RunRecord(BaseModel):
         default=None,
         description="Optional expected label (ELIGIBLE, NOT_ELIGIBLE, or ASKED) for display.",
     )
+
+    @field_validator("failure_type", mode="before")
+    @classmethod
+    def _normalize_failure_type(cls, value: Any) -> Any:
+        if value is None or value == "":
+            return None
+        if isinstance(value, str):
+            return _LEGACY_FAILURE_TYPE_MAP.get(value, value)
+        return value
 
 
 class MinimalTrigger(BaseModel):
@@ -117,3 +161,17 @@ class MinimalTrigger(BaseModel):
         default_factory=list,
         description="Smallest list of layers that still triggers the failure.",
     )
+    shrink_steps: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Optional delta debugging trace steps: [{'layers': [...], 'passed': bool}].",
+    )
+
+    @field_validator("shrink_steps")
+    @classmethod
+    def _validate_shrink_steps(cls, steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for step in steps:
+            if "layers" not in step or "passed" not in step:
+                raise ValueError("Each shrink step must include 'layers' and 'passed' keys.")
+            if not isinstance(step["layers"], list) or not isinstance(step["passed"], bool):
+                raise ValueError("'layers' must be a list and 'passed' must be a bool.")
+        return steps

@@ -54,16 +54,25 @@ def render_fact_sentences(
         sentences.append(str(templates["age"]).format(age=int(known_facts["age"])))
 
     bool_mappings = (
+        ("is_indian_citizen", "citizen_true", "citizen_false"),
         ("citizen", "citizen_true", "citizen_false"),
         ("has_bank_account", "bank_true", "bank_false"),
+        ("is_income_tax_payer", "tax_true", "tax_false"),
         ("income_tax_payer", "tax_true", "tax_false"),
         ("auto_debit_consent", "auto_debit_true", "auto_debit_false"),
     )
+    rendered_slots: set[str] = set()
     for fact_key, true_tpl, false_tpl in bool_mappings:
-        if fact_key in known_facts and fact_key not in ignored and known_facts[fact_key] is not None:
+        if (
+            fact_key in known_facts
+            and fact_key not in ignored
+            and known_facts[fact_key] is not None
+            and true_tpl not in rendered_slots
+        ):
             tpl_key = true_tpl if bool(known_facts[fact_key]) else false_tpl
             if tpl_key in templates:
                 sentences.append(str(templates[tpl_key]))
+                rendered_slots.add(true_tpl)
 
     return sentences
 

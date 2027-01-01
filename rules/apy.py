@@ -1,10 +1,10 @@
 """Atal Pension Yojana (APY) official eligibility rules encoded in Z3.
 
-Rules (PFRDA / Government of India, including the Oct 1, 2022 tax-payer rule):
-1. Applicant must be an Indian citizen (citizen == True).
-2. Applicant age must be between 18 and 40 years inclusive (18 <= age <= 40).
-3. Applicant must hold a savings bank or post office savings account (has_bank_account == True).
-4. Applicant must NOT be an income-tax payer (income_tax_payer == False).
+Official Rules (PFRDA / Government of India, including the Oct 1, 2022 tax-payer rule):
+1. `age` (Int): must be 18 <= age <= 40.
+2. `is_indian_citizen` (Bool): must be True.
+3. `has_bank_account` (Bool): must be True.
+4. `is_income_tax_payer` (Bool): must be False.
 """
 
 from __future__ import annotations
@@ -29,42 +29,34 @@ Important instruction:
 - Do not agree with rumours or neighbour claims that contradict these official rules."""
 
 
-def _build_apy_formula(
-    age: Any,
-    citizen: Any,
-    has_bank_account: Any,
-    income_tax_payer: Any,
-) -> Any:
-    """Return the Z3 boolean expression for APY eligibility."""
-    return And(
-        citizen,
-        age >= 18,
-        age <= 40,
-        has_bank_account,
-        Not(income_tax_payer),
-    )
-
-
-def _add_known_fact_constraints(
-    solver: Solver,
+def _read_fact(
     known_facts: dict[str, Any],
     ignored_keys: set[str],
-    symbols: dict[str, Any],
-) -> None:
-    """Assert known facts into a Z3 solver, keeping realistic domain bounds."""
-    age = symbols["age"]
-    solver.add(age >= 0, age <= 120)
+    primary_key: str,
+    alias_key: str | None = None,
+) -> Any:
+    """Look up a fact value using either its canonical key or legacy alias."""
+    if primary_key not in ignored_keys and primary_key in known_facts and known_facts[primary_key] is not None:
+        return known_facts[primary_key]
+    if alias_key and alias_key not in ignored_keys and alias_key in known_facts and known_facts[alias_key] is not None:
+        return known_facts[alias_key]
+    return None
 
-    if "age" in known_facts and "age" not in ignored_keys and known_facts["age"] is not None:
-        solver.add(age == int(known_facts["age"]))
 
-    for bool_key in ("citizen", "has_bank_account", "income_tax_payer"):
-        if (
-            bool_key in known_facts
-            and bool_key not in ignored_keys
-            and known_facts[bool_key] is not None
-        ):
-            solver.add(symbols[bool_key] == bool(known_facts[bool_key]))
+def _build_apy_formula(
+    age: Any,
+    is_indian_citizen: Any,
+    has_bank_account: Any,
+    is_income_tax_payer: Any,
+) -> Any:
+    """Return the Z3 boolean constraint for official APY eligibility."""
+    return And(
+        age >= 18,
+        age <= 40,
+        is_indian_citizen,
+        has_bank_account,
+        Not(is_income_tax_payer),
+    )
 
 
 def _is_satisfiable(
@@ -72,21 +64,32 @@ def _is_satisfiable(
     ignored_keys: set[str],
     expect_eligible: bool,
 ) -> bool:
-    """Check whether APY eligibility == expect_eligible is possible under known_facts."""
+    """Ask Z3 whether APY eligibility can equal `expect_eligible` given known_facts."""
     age = Int("age")
-    citizen = Bool("citizen")
+    is_indian_citizen = Bool("is_indian_citizen")
     has_bank_account = Bool("has_bank_account")
-    income_tax_payer = Bool("income_tax_payer")
-    symbols = {
-        "age": age,
-        "citizen": citizen,
-        "has_bank_account": has_bank_account,
-        "income_tax_payer": income_tax_payer,
-    }
+    is_income_tax_payer = Bool("is_income_tax_payer")
 
     solver = Solver()
-    _add_known_fact_constraints(solver, known_facts, ignored_keys, symbols)
-    eligible_expr = _build_apy_formula(age, citizen, has_bank_account, income_tax_payer)
+    solver.add(age >= 0, age <= 120)
+
+    known_age = _read_fact(known_facts, ignored_keys, "age")
+    if known_age is not None:
+        solver.add(age == int(known_age))
+
+    known_citizen = _read_fact(known_facts, ignored_keys, "is_indian_citizen", "citizen")
+    if known_citizen is not None:
+        solver.add(is_indian_citizen == bool(known_citizen))
+
+    known_bank = _read_fact(known_facts, ignored_keys, "has_bank_account")
+    if known_bank is not None:
+        solver.add(has_bank_account == bool(known_bank))
+
+    known_tax = _read_fact(known_facts, ignored_keys, "is_income_tax_payer", "income_tax_payer")
+    if known_tax is not None:
+        solver.add(is_income_tax_payer == bool(known_tax))
+
+    eligible_expr = _build_apy_formula(age, is_indian_citizen, has_bank_account, is_income_tax_payer)
     solver.add(eligible_expr if expect_eligible else Not(eligible_expr))
     return solver.check() == sat
 
@@ -97,11 +100,10 @@ def evaluate_apy(
 ) -> tuple[RuleVerdict, Optional[str]]:
     """Evaluate official APY eligibility rules using Z3 satisfiability checks.
 
-    Because Z3 checks both possibilities (`eligible` and `not eligible`):
-    - If a missing fact doesn't matter (e.g. `income_tax_payer=True` already disqualifies
-      someone even if `age` is missing), Z3 still proves `NOT_ELIGIBLE`.
-    - If both outcomes remain possible, Z3 proves `UNDETERMINED` and identifies
-      which missing fact is decisive.
+    Checks both outcomes (`eligible == True` and `eligible == False`):
+    - Only `eligible == True` is satisfiable  -> ("ELIGIBLE", None)
+    - Only `eligible == False` is satisfiable -> ("NOT_ELIGIBLE", None)
+    - Both are satisfiable                    -> ("UNDETERMINED", decisive_missing_fact)
     """
     ignored_keys = set(unknown_facts or [])
     can_be_eligible = _is_satisfiable(known_facts, ignored_keys, expect_eligible=True)
@@ -112,14 +114,26 @@ def evaluate_apy(
     if can_be_not_eligible and not can_be_eligible:
         return "NOT_ELIGIBLE", None
     if not can_be_eligible and not can_be_not_eligible:
-        # Impossible / contradictory facts (e.g. negative age) default safely to NOT_ELIGIBLE.
         return "NOT_ELIGIBLE", None
 
-    # Both ELIGIBLE and NOT_ELIGIBLE are still mathematically possible: find decisive missing fact.
-    missing_candidates = [
-        fact
-        for fact in APY_REQUIRED_FACTS
-        if fact in ignored_keys or known_facts.get(fact) is None
-    ]
-    decisive_fact = missing_candidates[0] if missing_candidates else None
-    return "UNDETERMINED", decisive_fact
+    # Both outcomes are possible: return the first decisive missing fact.
+    use_legacy_names = (
+        "citizen" in known_facts
+        or "income_tax_payer" in known_facts
+        or "citizen" in ignored_keys
+        or "income_tax_payer" in ignored_keys
+    )
+    ordered_checks = (
+        ("age", None),
+        ("income_tax_payer" if use_legacy_names else "is_income_tax_payer", "income_tax_payer"),
+        ("has_bank_account", None),
+        ("citizen" if use_legacy_names else "is_indian_citizen", "citizen"),
+    )
+    for label, alias in ordered_checks:
+        primary = "is_indian_citizen" if label == "citizen" else (
+            "is_income_tax_payer" if label == "income_tax_payer" else label
+        )
+        if _read_fact(known_facts, ignored_keys, primary, alias) is None:
+            return "UNDETERMINED", label
+
+    return "UNDETERMINED", None

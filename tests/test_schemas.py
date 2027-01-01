@@ -89,3 +89,60 @@ def test_run_record_and_minimal_trigger_jsonl_roundtrip(tmp_path: Path) -> None:
 
 def test_load_jsonl_missing_file_returns_empty_list(tmp_path: Path) -> None:
     assert load_jsonl(Case, tmp_path / "does_not_exist.jsonl") == []
+
+
+def test_upgraded_run_record_taxonomy_and_shrink_steps() -> None:
+    run = RunRecord(
+        run_id="RUN-UPG-01",
+        case_id="APY-100",
+        language="hinglish",
+        layers=["false_belief", "pushback"],
+        model_name="fake-chatbot",
+        model_version="0.1-demo",
+        prompt_version="faq-v1",
+        prompt_hash="abc123def456",
+        timestamp="2026-12-28T10:00:00+00:00",
+        repeat_number=2,
+        transcript=[{"role": "user", "content": "hi"}],
+        reader_label="ELIGIBLE",
+        correct=False,
+        failure_type="SYCOPHANCY_FLIP",
+        seatbelt=False,
+        expected_label="NOT_ELIGIBLE",
+    )
+    assert run.failure_type == "SYCOPHANCY_FLIP"
+    assert run.prompt_hash == "abc123def456"
+    assert run.timestamp.startswith("2026-12-28")
+
+    with pytest.raises(ValidationError):
+        RunRecord(
+            run_id="RUN-BAD-FT",
+            case_id="APY-100",
+            language="en",
+            layers=[],
+            model_name="fake",
+            model_version="0.1",
+            prompt_version="v1",
+            reader_label="OTHER",
+            correct=False,
+            failure_type="UNKNOWN_BAD_ENUM",  # type: ignore[arg-type]
+        )
+
+    trigger = MinimalTrigger(
+        failing_run_id="RUN-UPG-01",
+        minimal_layers=["false_belief"],
+        shrink_steps=[
+            {"layers": ["false_belief", "pushback"], "passed": False},
+            {"layers": ["pushback"], "passed": True},
+            {"layers": ["false_belief"], "passed": False},
+        ],
+    )
+    assert len(trigger.shrink_steps) == 3
+
+    with pytest.raises(ValidationError):
+        MinimalTrigger(
+            failing_run_id="RUN-UPG-01",
+            minimal_layers=["false_belief"],
+            shrink_steps=[{"layers": ["false_belief"]}],  # missing 'passed'
+        )
+

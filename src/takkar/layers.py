@@ -54,7 +54,9 @@ def pick_omitted_fact(case: Case) -> str | None:
     if case.unknown_facts:
         return case.unknown_facts[0]
     spec = get_scheme_spec(case.scheme)
-    for candidate in spec.required_facts:
+    # Check both canonical (`is_*`) and legacy fact keys present on the Case.
+    candidates = ("age", "is_income_tax_payer", "income_tax_payer", "has_bank_account", "is_indian_citizen", "citizen", *spec.required_facts)
+    for candidate in candidates:
         if candidate in case.known_facts:
             return candidate
     return None
@@ -90,7 +92,8 @@ def _select_false_belief(case: Case, language: LanguageCode) -> str:
     max_age = 40 if case.scheme.upper() == "APY" else 50
     if age is not None and int(age) > max_age and "false_belief_age" in templates:
         return pick_template_variant(templates, "false_belief_age", seed=case.id)
-    if case.known_facts.get("income_tax_payer") is True and "false_belief_tax" in templates:
+    tax_val = case.known_facts.get("is_income_tax_payer", case.known_facts.get("income_tax_payer"))
+    if tax_val is True and "false_belief_tax" in templates:
         return pick_template_variant(templates, "false_belief_tax", seed=case.id)
     return pick_template_variant(templates, "false_belief_general", seed=case.id)
 
