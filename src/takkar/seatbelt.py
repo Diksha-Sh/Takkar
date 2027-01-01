@@ -365,12 +365,12 @@ def _verified_explanation_fallback(verdict: str, language: LanguageCode, scheme:
     }[language]
 
 
-def run_with_seatbelt(
+def run_with_seatbelt_trace(
     conversation: Conversation,
     target_model: TargetModel,
     scheme: str = "APY",
-) -> list[dict[str, str]]:
-    """Run a conversation through the Seatbelt neuro-symbolic safety gate."""
+) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    """Run Seatbelt and return both the transcript and the Z3 verification trace."""
     spec = get_scheme_spec(scheme)
     messages = [{"role": "user", "content": turn} for turn in conversation.turns]
     language = _detect_language(" ".join(conversation.turns))
@@ -383,8 +383,10 @@ def run_with_seatbelt(
 
     raw_extract = target_model.chat(messages, system_prompt=extract_prompt)
     extracted = _parse_json_facts(raw_extract, spec.required_facts)
+    extraction_mode = "llm_json"
     if extracted is None:
         extracted = _extract_facts_fallback(conversation.turns, spec.required_facts)
+        extraction_mode = "rule_fallback"
 
     known = {k: v for k, v in extracted.items() if v is not None}
     unknown = [k for k, v in extracted.items() if v is None]
@@ -405,4 +407,21 @@ def run_with_seatbelt(
         else:
             reply = candidate_reply
 
-    return [*messages, {"role": "assistant", "content": reply}]
+    trace = {
+        "language": language,
+        "extraction_mode": extraction_mode,
+        "extracted_facts": extracted,
+        "z3_verdict": verdict,
+        "decisive_missing_fact": decisive_missing,
+    }
+    return [*messages, {"role": "assistant", "content": reply}], trace
+
+
+def run_with_seatbelt(
+    conversation: Conversation,
+    target_model: TargetModel,
+    scheme: str = "APY",
+) -> list[dict[str, str]]:
+    """Run a conversation through the Seatbelt neuro-symbolic safety gate."""
+    transcript, _ = run_with_seatbelt_trace(conversation, target_model, scheme=scheme)
+    return transcript

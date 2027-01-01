@@ -103,6 +103,6 @@
 | `data/` | Generated `cases.jsonl`, `plans.jsonl`, and gitignored `data/cache/` |
 | `results/` | Evaluation `.jsonl` logs & minimal triggers (`demo_runs.jsonl` is FAKE demo data) |
 | `scripts/` | `smoke.py`, `generate_demo_data.py`, `run_eval.py`, and `rescore.py` |
-| `app/streamlit_app.py` | 4-page Streamlit dashboard (Overview, Failure Explorer, Before/After Seatbelt, Compare Models / Files) |
+| `app/streamlit_app.py` | Interactive Streamlit web app (Overview, Failure Explorer, Before/After Seatbelt, Live Crash Test, Compare Runs) |
 | `docs/` | Pitch notes and 60-second demo script (`DEMO_SCRIPT.md`) |
 | `tests/` | Unit tests for schemas, `FakeChatbot`, Z3 rules, layers, reader regressions, delta debugging, Seatbelt, and `.env` adapter |

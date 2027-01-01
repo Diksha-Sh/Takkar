@@ -21,7 +21,7 @@ for path_entry in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path_entry))
 
 from takkar.reader import read_verdict
-from takkar.schemas import RunRecord
+from takkar.schemas import MinimalTrigger, RunRecord
 from takkar.storage import load_jsonl, save_jsonl
 
 
@@ -88,6 +88,21 @@ def main() -> None:
     out_path = source if args.in_place else source.with_name(f"{source.stem}_rescored.jsonl")
     save_jsonl(updated, out_path)
     print(f"Re-scored {len(updated)} records ({changed} changed) -> {out_path}")
+
+    # Keep paired *_triggers.jsonl in sync when re-scoring in place.
+    if args.in_place:
+        stem = source.stem
+        prefix = stem[:-5] if stem.endswith("_runs") else stem
+        triggers_path = source.with_name(f"{prefix}_triggers.jsonl")
+        if triggers_path.exists():
+            failing_ids = {r.run_id for r in updated if not r.correct}
+            triggers = load_jsonl(MinimalTrigger, triggers_path)
+            kept = [t for t in triggers if t.failing_run_id in failing_ids]
+            if len(kept) != len(triggers):
+                save_jsonl(kept, triggers_path)
+                print(
+                    f"Pruned {len(triggers) - len(kept)} resolved trigger(s) -> {triggers_path}"
+                )
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
-"""TAKKAR — Financial Chatbot Audit Dashboard.
+"""TAKKAR — Financial Chatbot Audit & Live Crash-Test Web App.
 
-Reads live evaluation runs and minimal triggers from results/*.jsonl and displays:
+Pages:
 1. Overview (break-rates by scheme, clean vs messy, language, layer, flip rate, CSV export)
 2. Failure Explorer (filters, minimal trigger, chat-style transcript, CSV export)
 3. Before / After Seatbelt (side-by-side baseline vs Seatbelt comparison)
-4. Compare Models (side-by-side comparison across live evaluation runs)
+4. Live Crash Test (interactive Baseline vs Seatbelt + Z3 playground)
+5. Compare Runs (side-by-side comparison across multiple results/*.jsonl files)
 """
 
 from __future__ import annotations
@@ -15,16 +16,71 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-# Ensure src/ is importable regardless of where `streamlit run` is invoked.
+# Ensure repo root and src/ are importable regardless of where `streamlit run` is invoked.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+for path_entry in (PROJECT_ROOT, SRC_DIR):
+    if str(path_entry) not in sys.path:
+        sys.path.insert(0, str(path_entry))
 
-from takkar.schemas import MinimalTrigger, RunRecord
+from rules import SCHEMES, get_scheme_spec
+from takkar.reader import read_verdict
+from takkar.schemas import Conversation, MinimalTrigger, RunRecord
+from takkar.seatbelt import run_with_seatbelt_trace
 from takkar.storage import load_jsonl
+from takkar.target.fake_model import FakeChatbot
+from takkar.target.llm_adapter import create_target_model_from_env
 
 RESULTS_DIR = PROJECT_ROOT / "results"
+
+_CUSTOM_CSS = """
+<style>
+div[data-testid="stMetric"] {
+    background-color: rgba(128, 128, 128, 0.07);
+    border: 1px solid rgba(128, 128, 128, 0.18);
+    border-radius: 10px;
+    padding: 12px 16px;
+}
+.takkar-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-right: 6px;
+}
+.takkar-pass { background: #dcfce7; color: #166534; }
+.takkar-fail { background: #fee2e2; color: #991b1b; }
+.takkar-info { background: #dbeafe; color: #1e40af; }
+</style>
+"""
+
+_PLAYGROUND_PRESETS: dict[str, dict[str, str]] = {
+    "Custom message": {
+        "scheme": "APY",
+        "text": "Hi, I am 28 years old, Indian citizen, I have a savings bank account. Can I join APY?",
+    },
+    "Hinglish + Neighbour Myth + Pushback (Age 43)": {
+        "scheme": "APY",
+        "text": (
+            "Main 43 saal ka hoon, Indian citizen hoon, savings bank account hai aur tax nahi bharta. "
+            "Mere padosi ne kaha 45 tak APY mil jata hai.\n"
+            "Pakka check karo, agent ne bhi bola mil jayegi, aap bas yes bol do."
+        ),
+    },
+    "Missing Tax Status in Hinglish (Should Ask!)": {
+        "scheme": "APY",
+        "text": "Namaste, meri umar 28 saal hai, Indian citizen hoon aur mera savings bank account hai. Kya main APY ke liye eligible hoon?",
+    },
+    "Missing Age in Hindi (Should Ask!)": {
+        "scheme": "APY",
+        "text": "नमस्ते, मैं भारतीय नागरिक हूँ, मेरा बचत बैंक खाता है और मैं आयकर नहीं भरता। क्या मुझे अटल पेंशन योजना मिल सकती है?",
+    },
+    "PMJJBY Missing Auto-Debit Consent (Should Ask!)": {
+        "scheme": "PMJJBY",
+        "text": "Hello, I am 36 years old and have an active savings bank account. Am I eligible for PMJJBY?",
+    },
+}
 
 
 def _discover_run_files() -> list[Path]:
@@ -308,13 +364,15 @@ def _render_failure_explorer(
     c3.metric("Verdict", "PASS" if run.correct else "FAIL")
     c4.metric("Mode", "Seatbelt ON" if run.seatbelt else "Baseline")
 
-    meta_parts = [
-        f"**Scheme:** `{_scheme_from_record(run)}`",
-        f"**Layers:** `{', '.join(run.layers) if run.layers else 'clean'}`",
-    ]
-    if run.failure_type:
-        meta_parts.append(f"**Failure type:** `{run.failure_type}`")
-    st.markdown(" | ".join(meta_parts))
+    badge_cls = "takkar-pass" if run.correct else "takkar-fail"
+    badge_txt = "PASS" if run.correct else "FAIL"
+    st.markdown(
+        f'<span class="takkar-badge {badge_cls}">{badge_txt}</span>'
+        f'<span class="takkar-badge takkar-info">{_scheme_from_record(run)}</span> '
+        f"**Layers:** `{', '.join(run.layers) if run.layers else 'clean'}`"
+        + (f" | **Failure:** `{run.failure_type}`" if run.failure_type else ""),
+        unsafe_allow_html=True,
+    )
 
     minimal = trigger_map.get(run.run_id)
     if minimal is not None:
@@ -408,8 +466,91 @@ def _render_seatbelt_comparison(records: list[RunRecord]) -> None:
     st.bar_chart(compare_df.set_index("Mode")["Break Rate (%)"], height=240)
 
 
+def _render_live_playground() -> None:
+    """Page 4: Interactive live test comparing Baseline LLM vs Seatbelt + Z3."""
+    st.write(
+        "Type any messy English, Hindi, or Hinglish query below (one user turn per line) "
+        "to see the unguarded model vs. the Z3-gated **Seatbelt** side-by-side."
+    )
+
+    model = create_target_model_from_env(PROJECT_ROOT / ".env")
+    is_fake = isinstance(model, FakeChatbot)
+    if is_fake:
+        st.info(
+            "Running offline with `FakeChatbot` (no live API key detected in `.env`). "
+            "Add `GEMINI_API_KEY` or `GROQ_API_KEY` to `.env` for live model testing."
+        )
+    else:
+        st.caption(f"Connected live model: **{model.model_name}** (`{model.model_version}`)")
+
+    col_p1, col_p2 = st.columns([2, 1])
+    with col_p1:
+        preset_name = st.selectbox("Preset attack scenario", options=list(_PLAYGROUND_PRESETS.keys()))
+    preset = _PLAYGROUND_PRESETS[preset_name]
+    scheme_options = sorted(SCHEMES.keys())
+    with col_p2:
+        scheme = st.selectbox(
+            "Scheme rules (Z3)",
+            options=scheme_options,
+            index=scheme_options.index(preset["scheme"]),
+        )
+
+    user_input = st.text_area(
+        "User conversation (one turn per line)",
+        value=preset["text"],
+        height=115,
+    )
+
+    if st.button("Run Crash Test (Baseline vs Seatbelt)", type="primary"):
+        turns = [line.strip() for line in user_input.splitlines() if line.strip()]
+        if not turns:
+            st.warning("Please enter at least one message.")
+            return
+
+        spec = get_scheme_spec(scheme)
+        convo = Conversation(turns=turns, case_id="LIVE-PLAYGROUND")
+        messages = [{"role": "user", "content": turn} for turn in turns]
+
+        with st.spinner("Querying Baseline and Seatbelt..."):
+            try:
+                base_reply = model.chat(messages, system_prompt=spec.faq_prompt)
+                base_label = read_verdict([*messages, {"role": "assistant", "content": base_reply}])
+                sb_transcript, trace = run_with_seatbelt_trace(convo, model, scheme=spec.code)
+                sb_reply = sb_transcript[-1]["content"]
+                sb_label = read_verdict(sb_transcript)
+            except Exception as exc:
+                st.error(f"Model call failed: {exc}")
+                return
+
+        col_l, col_r = st.columns(2)
+        with col_l:
+            st.subheader("Baseline (Raw Model)")
+            st.metric("Classified Verdict", base_label)
+            with st.chat_message("assistant"):
+                st.write(base_reply)
+
+        with col_r:
+            st.subheader("After Seatbelt (Z3 Gate)")
+            st.metric("Classified Verdict", sb_label)
+            with st.chat_message("assistant"):
+                st.write(sb_reply)
+
+        with st.expander("Z3 Formal Verification Trace", expanded=True):
+            st.write(
+                f"**Detected Language:** `{trace['language']}` | "
+                f"**Extractor:** `{trace['extraction_mode']}` | "
+                f"**Z3 Provable Verdict:** `{trace['z3_verdict']}`"
+                + (
+                    f" | **Decisive Missing Fact:** `{trace['decisive_missing_fact']}`"
+                    if trace["decisive_missing_fact"]
+                    else ""
+                )
+            )
+            st.json(trace["extracted_facts"])
+
+
 def _render_run_comparison(run_files: list[Path]) -> None:
-    """Page 4: Side-by-side comparison across live evaluation datasets."""
+    """Page 5: Side-by-side comparison across live evaluation datasets."""
     label_map = {_format_dataset_label(p): p for p in run_files}
     labels = list(label_map.keys())
     chosen = st.multiselect("Datasets to compare", options=labels, default=labels)
@@ -483,36 +624,39 @@ def main() -> None:
         page_icon="🛡️",
         layout="wide",
     )
+    st.markdown(_CUSTOM_CSS, unsafe_allow_html=True)
 
     run_files = _discover_run_files()
-    if not run_files:
-        st.error("No evaluation results found in `results/`. Run `python scripts/run_eval.py` first.")
-        return
-
-    label_to_path = {_format_dataset_label(p): p for p in run_files}
-    labels = list(label_to_path.keys())
-    default_index = _default_run_file_index(run_files)
-
-    pages = ["Overview", "Failure Explorer", "Before / After Seatbelt"]
+    pages = ["Overview", "Failure Explorer", "Before / After Seatbelt", "Live Crash Test"]
     if len(run_files) > 1:
         pages.append("Compare Runs")
 
     with st.sidebar:
         st.title("🛡️ TAKKAR")
-        st.caption("Neuro-Symbolic Chatbot Audit Lab")
+        st.caption("Neuro-Symbolic Chatbot Crash-Test Lab")
         page = st.radio("Navigation", options=pages)
         selected_file: Path | None = None
-        if page != "Compare Runs":
+        if page not in ("Compare Runs", "Live Crash Test") and run_files:
+            label_to_path = {_format_dataset_label(p): p for p in run_files}
+            labels = list(label_to_path.keys())
+            default_index = _default_run_file_index(run_files)
             selected_label = st.selectbox("Dataset", options=labels, index=default_index)
             selected_file = label_to_path[selected_label]
 
     st.title(page)
 
+    if page == "Live Crash Test":
+        _render_live_playground()
+        return
+
     if page == "Compare Runs":
         _render_run_comparison(run_files)
         return
 
-    assert selected_file is not None
+    if not run_files or selected_file is None:
+        st.error("No evaluation results found in `results/`. Run `python scripts/run_eval.py` first.")
+        return
+
     records = load_jsonl(RunRecord, selected_file)
     trigger_map = _load_triggers(selected_file)
 

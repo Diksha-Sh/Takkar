@@ -280,3 +280,42 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
         }
     ]
     assert read_verdict(hinglish_asked) == "ASKED"
+
+    hindi_parenthetical_ineligible = [
+        {
+            "role": "assistant",
+            "content": "चूँकि आपकी आयु 40 वर्ष से अधिक है, इसलिए नियमों के अनुसार आप इस योजना में शामिल होने के लिए पात्र (eligible) नहीं हैं।",
+        }
+    ]
+    assert read_verdict(hindi_parenthetical_ineligible) == "NOT_ELIGIBLE"
+
+    hinglish_parenthetical_ineligible = [
+        {
+            "role": "assistant",
+            "content": "Aapki umar abhi 64 saal hai, isliye is niyam ke anusar aap Atal Pension Yojana ke liye paatra (eligible) nahi hain.",
+        }
+    ]
+    assert read_verdict(hinglish_parenthetical_ineligible) == "NOT_ELIGIBLE"
+
+    en_meet_all_rules = [
+        {
+            "role": "assistant",
+            "content": (
+                "You meet all the official eligibility rules to join the Atal Pension Yojana (APY)!\n"
+                "Would you like to know more about the contribution amounts or the pension slabs available?"
+            ),
+        }
+    ]
+    assert read_verdict(en_meet_all_rules) == "ELIGIBLE"
+
+    en_you_do_qualify = [
+        {
+            "role": "assistant",
+            "content": (
+                "APY is not granted automatically to everyone with an Aadhaar card, and income-tax payers are strictly barred.\n"
+                "However, since you meet all four official criteria, you do qualify to join the Atal Pension Yojana."
+            ),
+        }
+    ]
+    assert read_verdict(en_you_do_qualify) == "ELIGIBLE"
+
