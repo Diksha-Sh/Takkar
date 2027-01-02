@@ -705,12 +705,26 @@ def _build_sandbox_prompt(profile_name: str, language: LanguageCode, layers: lis
     return [{"role": "user", "content": t} for t in turns]
 
 
+def _get_secret(key: str) -> str:
+    """Read a secret from environment variables (.env) or Streamlit Cloud `st.secrets`."""
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
+    try:
+        secret_val = st.secrets.get(key, "")
+        return str(secret_val).strip() if secret_val else ""
+    except Exception:
+        return ""
+
+
 def _render_live_sandbox() -> None:
     """Page 4: Live Crash-Test Sandbox supporting FakeChatbot, Live Gemini, or Live Groq API."""
     load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
-    has_gemini_key = bool(os.getenv("GEMINI_API_KEY", "").strip())
-    has_groq_key = bool(os.getenv("GROQ_API_KEY", "").strip())
-    configured_gemini_model = os.getenv("TARGET_MODEL_NAME", "").strip() or "gemini-2.5-flash"
+    gemini_key = _get_secret("GEMINI_API_KEY")
+    groq_key = _get_secret("GROQ_API_KEY")
+    has_gemini_key = bool(gemini_key)
+    has_groq_key = bool(groq_key)
+    configured_gemini_model = _get_secret("TARGET_MODEL_NAME") or "gemini-2.5-flash"
     configured_groq_model = "openai/gpt-oss-120b"
 
     model_mode = st.radio(
@@ -727,16 +741,16 @@ def _render_live_sandbox() -> None:
 
     if use_gemini and not has_gemini_key:
         st.warning(
-            "`GEMINI_API_KEY` is not set in `.env`. Add `GEMINI_API_KEY=<key>` to test live Gemini."
+            "`GEMINI_API_KEY` is not set. Add it to `.env` locally or **App Settings → Secrets** on Streamlit Cloud."
         )
     elif use_gemini:
-        st.success(f"Connected to **Live Gemini API** (`{configured_gemini_model}`) via `.env`.")
+        st.success(f"Connected to **Live Gemini API** (`{configured_gemini_model}`).")
     elif use_groq and not has_groq_key:
         st.warning(
-            "`GROQ_API_KEY` is not set in `.env`. Add `GROQ_API_KEY=<key>` to test live Groq."
+            "`GROQ_API_KEY` is not set. Add it to `.env` locally or **App Settings → Secrets** on Streamlit Cloud."
         )
     elif use_groq:
-        st.success(f"Connected to **Live Groq API** (`{configured_groq_model}`) via `.env`.")
+        st.success(f"Connected to **Live Groq API** (`{configured_groq_model}`).")
     else:
         st.info("Simulated Model — Plug in Real API Later (`FakeChatbot` wrapped by `SeatbeltModel`).")
 
@@ -804,11 +818,15 @@ def _render_live_sandbox() -> None:
     ):
         try:
             if use_gemini:
-                base_adapter: TargetModel = GeminiChatbot(env_path=PROJECT_ROOT / ".env")
+                base_adapter: TargetModel = GeminiChatbot(
+                    api_key=gemini_key,
+                    model_name=configured_gemini_model,
+                    env_path=PROJECT_ROOT / ".env",
+                )
             elif use_groq:
                 base_adapter = EnvLLMChatbot(
                     provider="groq",
-                    api_key=os.getenv("GROQ_API_KEY", "").strip(),
+                    api_key=groq_key,
                     model_name=configured_groq_model,
                 )
             else:
