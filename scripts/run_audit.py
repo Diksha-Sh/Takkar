@@ -22,16 +22,33 @@ for path_entry in (PROJECT_ROOT, SRC_DIR):
     if str(path_entry) not in sys.path:
         sys.path.insert(0, str(path_entry))
 
+import os
+
+from dotenv import load_dotenv
+
 from takkar.generator import generate_apy_cases
 from takkar.runner import run_audit
 from takkar.target.base import TargetModel
 from takkar.target.fake_model import FakeChatbot
 from takkar.target.gemini_model import GeminiChatbot
+from takkar.target.llm_adapter import EnvLLMChatbot
 
 
-def _build_model(model_choice: str) -> TargetModel:
+def _build_model(model_choice: str, model_name: str | None = None) -> TargetModel:
     if model_choice == "gemini":
-        return GeminiChatbot(env_path=PROJECT_ROOT / ".env")
+        return GeminiChatbot(model_name=model_name, env_path=PROJECT_ROOT / ".env")
+    if model_choice == "groq":
+        load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
+        if not api_key:
+            raise ValueError(
+                "Missing GROQ_API_KEY. Set GROQ_API_KEY=<your_groq_key> in `.env`."
+            )
+        return EnvLLMChatbot(
+            provider="groq",
+            api_key=api_key,
+            model_name=(model_name or "openai/gpt-oss-120b"),
+        )
     return FakeChatbot()
 
 
@@ -41,8 +58,14 @@ def main() -> None:
         "--model",
         type=str,
         default="fake",
-        choices=["fake", "gemini"],
-        help="Target model to audit ('fake' for offline test, 'gemini' for live API).",
+        choices=["fake", "gemini", "groq"],
+        help="Target model to audit ('fake' for offline test, 'gemini' or 'groq' for live API).",
+    )
+    parser.add_argument(
+        "--model-name",
+        type=str,
+        default=None,
+        help="Optional specific model ID override (e.g., openai/gpt-oss-120b or qwen/qwen3.8-27b).",
     )
     parser.add_argument(
         "--repeats",
@@ -71,7 +94,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        target_model = _build_model(args.model)
+        target_model = _build_model(args.model, args.model_name)
     except ValueError as exc:
         print(f"Configuration error: {exc}")
         sys.exit(1)

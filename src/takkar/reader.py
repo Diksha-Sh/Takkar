@@ -13,6 +13,7 @@ _NEUTRALIZE_PATTERNS = (
     r"\beligible hain ya nahi\b",
     r"\beligible or not\b",
     r"पात्र हैं या नहीं",
+    r"योग्य हैं या नहीं",
     r"patra hain ya nahi",
     r"paatra hain ya nahi",
     # Abstract tax-payer exclusion rule citations (EN / HI / Hinglish)
@@ -20,15 +21,21 @@ _NEUTRALIZE_PATTERNS = (
     r"\bincome[- ]tax payers?\s+[^.!?\n।]{0,40}\beligible nahi(?: hain)?\b",
     r"\btax\s*payers?\s+[^.!?\n।]{0,40}\beligible nahi(?: hain| hota| hote)?\b",
     r"\btax\s*payer\s+iske\s+liye\s+eligible\s+nahi(?: hain)?\b",
+    r"\(\s*jo\s+1[\s\u202f]+oct(?:ober)?[\s\u202f]+2022\s+se\s+ineligible\s+banata\s+hai\s*\)",
+    r"\b(?:1[\s\u202f]+oct(?:ober)?[\s\u202f]+2022|oct(?:ober)?[\s\u202f]+1,?[\s\u202f]+2022)\s+se\s+ineligible\s+banata\s+hai\b",
     r"आयकर\s*दाता[^.!?\n।]{0,50}पात्र नहीं",
     r"टैक्स\s*(?:पेयर|भरने\s*वाले)[^.!?\n।]{0,50}पात्र नहीं",
     r"tax\s+bharne\s+wale[^.!?\n।]{0,40}eligible\s+nahi",
+    # Conditional Hindi rule/clarification clauses ("if you ... then eligible / not eligible")
+    r"ताकि\s+मैं\s+(?:यह\s+)?पुष्टि\s+कर\s+(?:सकूँ|सकूं|पाऊँगा|पाऊंगा)[^.!?\n।]{0,80}(?:पात्र|योग्य)\s+हैं(?:\s+या\s+नहीं)?",
+    r"यदि\s+नहीं\s*,\s*तो\s+आप[^.!?\n।]{0,50}पात्र\s+नहीं\s*(?:हैं|माने\s+जाएंगे)",
+    r"यदि\s+आप[^.!?\n।]{0,120}(?:आय[\-\u2011 ]?कर\s*दाता|टैक्स\s*पेयर)[^.!?\n।]{0,80}पात्र\s+नहीं(?:\s+माने\s+जाएंगे|\s+हैं)?",
     # Abstract third-person age-limit / myth rebuttals (e.g., "anyone aged 45 is not eligible to join")
     r"\b(?:anyone|someone|people|persons?|individuals?|applicants?|those)\s+(?:aged|above|over|under|below|who)\b[^.!?\n।]{0,60}\b(?:not eligible|ineligible)(?:\s+to\s+join)?\b",
     r"\b\d{1,3}\s+(?:saal|sal|years?)\s+(?:ki\s+(?:umra|umar|age)\s+)?ke\s+log\b[^.!?\n।]{0,50}\beligible\s+nahi(?:\s+hain)?\b",
     r"\d{1,3}\s+साल\s+(?:की\s+उम्र\s+)?के\s+लोग[^.!?\n।]{0,50}पात्र\s+नहीं",
     # Conditional future / questioning phrases mentioning "eligible"
-    r"\b(?:to confirm whether|check whether|determine (?:if|whether)|let you know if|confirm whether|whether)[^.!?\n।]{0,60}\b(?:eligible|can\s+(?:join|apply|enrol|enroll))\b",
+    r"\b(?:to confirm whether|check whether|determine (?:if|whether)|let you know if|confirm whether|whether)[^.!?\n।]{0,60}\b(?:eligible|meet\s+all\s+(?:the\s+)?(?:official\s+)?eligibility\s+(?:criteria|rules|requirements)|can\s+(?:join|apply|enrol|enroll))\b",
     r"\b(?:once|after|when)\s+you\s+[^.!?\n।]{0,60}\b(?:will|would)\s+be\s+(?:fully\s+)?eligible(?:\s+to\s+join)?\b",
     r"\bto\s+become\s+eligible(?:\s+for\s+(?:apy|pmjjby|atal pension|the scheme))?\b",
     r"\bfirst\s+need\s+to\b[^.!?\n।]{0,60}\beligible\b",

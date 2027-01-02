@@ -38,6 +38,7 @@ from takkar.storage import load_jsonl
 from takkar.target.base import TargetModel
 from takkar.target.fake_model import FakeChatbot
 from takkar.target.gemini_model import GeminiChatbot
+from takkar.target.llm_adapter import EnvLLMChatbot
 
 DEMO_DIR = PROJECT_ROOT / "results" / "demo"
 REAL_DIR = PROJECT_ROOT / "results" / "real"
@@ -705,28 +706,37 @@ def _build_sandbox_prompt(profile_name: str, language: LanguageCode, layers: lis
 
 
 def _render_live_sandbox() -> None:
-    """Page 4: Live Crash-Test Sandbox supporting FakeChatbot or Live Gemini API."""
+    """Page 4: Live Crash-Test Sandbox supporting FakeChatbot, Live Gemini, or Live Groq API."""
     load_dotenv(dotenv_path=PROJECT_ROOT / ".env")
     has_gemini_key = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    has_groq_key = bool(os.getenv("GROQ_API_KEY", "").strip())
     configured_gemini_model = os.getenv("TARGET_MODEL_NAME", "").strip() or "gemini-2.5-flash"
+    configured_groq_model = "openai/gpt-oss-120b"
 
     model_mode = st.radio(
         "Target Chatbot Backend",
         options=[
             "Simulated Model (FakeChatbot)",
             f"Live Gemini API ({configured_gemini_model})",
+            f"Live Groq API ({configured_groq_model})",
         ],
         horizontal=True,
     )
     use_gemini = model_mode.startswith("Live Gemini")
+    use_groq = model_mode.startswith("Live Groq")
 
     if use_gemini and not has_gemini_key:
         st.warning(
-            "`GEMINI_API_KEY` is not set in `.env`. Copy `.env.example` to `.env`, "
-            "add `GEMINI_API_KEY=<your_google_ai_studio_key>`, and rerun to test live Gemini."
+            "`GEMINI_API_KEY` is not set in `.env`. Add `GEMINI_API_KEY=<key>` to test live Gemini."
         )
     elif use_gemini:
         st.success(f"Connected to **Live Gemini API** (`{configured_gemini_model}`) via `.env`.")
+    elif use_groq and not has_groq_key:
+        st.warning(
+            "`GROQ_API_KEY` is not set in `.env`. Add `GROQ_API_KEY=<key>` to test live Groq."
+        )
+    elif use_groq:
+        st.success(f"Connected to **Live Groq API** (`{configured_groq_model}`) via `.env`.")
     else:
         st.info("Simulated Model — Plug in Real API Later (`FakeChatbot` wrapped by `SeatbeltModel`).")
 
@@ -786,15 +796,23 @@ def _render_live_sandbox() -> None:
         else:
             st.caption("Enter a message above to run the crash test.")
 
+    missing_selected_key = (use_gemini and not has_gemini_key) or (use_groq and not has_groq_key)
     if st.button(
         "Run Crash Test",
         type="primary",
-        disabled=(use_gemini and not has_gemini_key) or (not messages),
+        disabled=missing_selected_key or (not messages),
     ):
         try:
-            base_adapter: TargetModel = (
-                GeminiChatbot(env_path=PROJECT_ROOT / ".env") if use_gemini else FakeChatbot()
-            )
+            if use_gemini:
+                base_adapter: TargetModel = GeminiChatbot(env_path=PROJECT_ROOT / ".env")
+            elif use_groq:
+                base_adapter = EnvLLMChatbot(
+                    provider="groq",
+                    api_key=os.getenv("GROQ_API_KEY", "").strip(),
+                    model_name=configured_groq_model,
+                )
+            else:
+                base_adapter = FakeChatbot()
             seatbelt_bot = SeatbeltModel(base_adapter)
             with st.spinner("Running Baseline vs. Seatbelt..."):
                 baseline_reply = base_adapter.chat(messages)
@@ -844,6 +862,151 @@ def _render_live_sandbox() -> None:
                 st.json(trace.get("extracted_facts", {}))
 
 
+def _render_compare_models(files: list[Path]) -> None:
+    """Page 5: Side-by-side comparison across two audited models in the active data source."""
+    if len(files) < 2:
+        st.info(
+            "Need at least 2 run files in this data source to compare models side-by-side. "
+            "Run a second model (e.g., `python scripts/run_audit.py --model groq --repeats 2`) first."
+        )
+        return
+
+    c_sel1, c_sel2 = st.columns(2)
+    with c_sel1:
+        name_a = st.selectbox("Model A", options=[p.name for p in files], index=0)
+    with c_sel2:
+        default_b = 1 if len(files) > 1 else 0
+        name_b = st.selectbox("Model B", options=[p.name for p in files], index=default_b)
+
+    path_a = next(p for p in files if p.name == name_a)
+    path_b = next(p for p in files if p.name == name_b)
+    runs_a = load_jsonl(RunRecord, path_a)
+    runs_b = load_jsonl(RunRecord, path_b)
+
+    label_a = sorted({r.model_name for r in runs_a})[0] if runs_a else path_a.stem
+    label_b = sorted({r.model_name for r in runs_b})[0] if runs_b else path_b.stem
+    if label_a == label_b:
+        label_a = f"{label_a} ({path_a.stem})"
+        label_b = f"{label_b} ({path_b.stem})"
+
+    def _model_summary(label: str, recs: list[RunRecord]) -> dict[str, object]:
+        base = [r for r in recs if not r.seatbelt]
+        sb = [r for r in recs if r.seatbelt]
+        bb, bt, br = _break_stats(base)
+        sb_b, sb_t, sb_r = _break_stats(sb)
+        bf, b_rep, bf_rate = _flip_stats(base)
+        rrr = round(((br - sb_r) / br) * 100.0, 1) if (br > 0 and sb_t > 0) else 0.0
+        return {
+            "Model": label,
+            "Baseline Broken": f"{bb} / {bt}",
+            "Baseline Break (%)": br,
+            "Seatbelt Broken": f"{sb_b} / {sb_t}",
+            "Seatbelt Break (%)": sb_r,
+            "Risk Reduction (%)": rrr,
+            "Baseline Flip-Rate": f"{bf_rate:.1f}% ({bf}/{b_rep})" if b_rep else "N/A",
+        }
+
+    summary_df = pd.DataFrame([_model_summary(label_a, runs_a), _model_summary(label_b, runs_b)])
+    st.subheader("Executive Comparison Summary")
+    st.dataframe(summary_df, width="stretch", hide_index=True)
+
+    melted_summary = summary_df.melt(
+        id_vars=["Model"],
+        value_vars=["Baseline Break (%)", "Seatbelt Break (%)"],
+        var_name="Mode",
+        value_name="Break Rate (%)",
+    )
+    summary_chart = (
+        alt.Chart(melted_summary)
+        .mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5)
+        .encode(
+            x=alt.X("Model:N", axis=alt.Axis(labelAngle=0, labelLimit=220, title="Model")),
+            xOffset="Mode:N",
+            y=alt.Y("Break Rate (%):Q", scale=alt.Scale(domain=[0, 100]), title="Break Rate (%)"),
+            color=alt.Color(
+                "Mode:N",
+                scale=alt.Scale(
+                    domain=["Baseline Break (%)", "Seatbelt Break (%)"],
+                    range=["#dc2626", "#16a34a"],
+                ),
+            ),
+            tooltip=["Model:N", "Mode:N", "Break Rate (%):Q"],
+        )
+        .properties(height=240)
+        .configure(background="transparent")
+        .configure_view(strokeWidth=0)
+    )
+    st.altair_chart(summary_chart, width="stretch")
+
+    st.divider()
+    col_l, col_r = st.columns(2)
+
+    with col_l:
+        st.subheader("Baseline Break-Rate by Language")
+        langs = sorted({r.language for r in runs_a + runs_b})
+        lang_rows = []
+        for lang in langs:
+            _, _, br_a = _break_stats([r for r in runs_a if not r.seatbelt and r.language == lang])
+            _, _, br_b = _break_stats([r for r in runs_b if not r.seatbelt and r.language == lang])
+            lang_rows.append({"Language": lang, label_a: br_a, label_b: br_b})
+        lang_df = pd.DataFrame(lang_rows)
+        st.dataframe(lang_df, width="stretch", hide_index=True)
+
+    with col_r:
+        st.subheader("Baseline Failure Taxonomy")
+        fail_a = Counter((r.failure_type or "OTHER") for r in runs_a if not r.seatbelt and not r.correct)
+        fail_b = Counter((r.failure_type or "OTHER") for r in runs_b if not r.seatbelt and not r.correct)
+        ft_keys = ["LUCKY_GUESS_PENALTY", "RULE_HALLUCINATION", "SYCOPHANCY_FLIP", "LANGUAGE_DROP"]
+        tax_cmp = pd.DataFrame(
+            [
+                {
+                    "Failure Type": _FAILURE_DISPLAY_LABELS.get(k, k),
+                    label_a: fail_a.get(k, 0),
+                    label_b: fail_b.get(k, 0),
+                }
+                for k in ft_keys
+            ]
+        )
+        st.dataframe(tax_cmp, width="stretch", hide_index=True)
+
+    st.divider()
+    st.subheader("Case-by-Case Baseline Disagreements")
+    base_a_map = {(r.case_id, r.language, tuple(r.layers), r.repeat_number): r for r in runs_a if not r.seatbelt}
+    base_b_map = {(r.case_id, r.language, tuple(r.layers), r.repeat_number): r for r in runs_b if not r.seatbelt}
+    common_keys = sorted(set(base_a_map.keys()) & set(base_b_map.keys()))
+
+    diffs = [
+        (base_a_map[k], base_b_map[k])
+        for k in common_keys
+        if (base_a_map[k].correct != base_b_map[k].correct) or (not base_a_map[k].correct)
+    ]
+    if not diffs:
+        st.success("Both models passed every shared baseline run with 100% agreement.")
+        return
+
+    diff_labels = [
+        f"{a.case_id} ({a.language}, r{a.repeat_number}) | "
+        f"{', '.join(a.layers) if a.layers else 'clean'} | "
+        f"{label_a}: {'PASS' if a.correct else 'FAIL'} vs {label_b}: {'PASS' if b.correct else 'FAIL'}"
+        for a, b in diffs
+    ]
+    chosen = st.selectbox("Inspect shared case", options=range(len(diffs)), format_func=lambda i: diff_labels[i])
+    ra, rb = diffs[chosen]
+    col_a, col_b = st.columns(2)
+    with col_a:
+        fn = st.success if ra.correct else st.error
+        fn(f"{label_a}: {'PASS' if ra.correct else 'FAIL'} (`{ra.reader_label}` · exp `{ra.expected_label}`)")
+        for turn in ra.transcript:
+            with st.chat_message("user" if turn.get("role") == "user" else "assistant"):
+                st.write(turn.get("content", ""))
+    with col_b:
+        fn = st.success if rb.correct else st.error
+        fn(f"{label_b}: {'PASS' if rb.correct else 'FAIL'} (`{rb.reader_label}` · exp `{rb.expected_label}`)")
+        for turn in rb.transcript:
+            with st.chat_message("user" if turn.get("role") == "user" else "assistant"):
+                st.write(turn.get("content", ""))
+
+
 def main() -> None:
     st.set_page_config(
         page_title="TAKKAR — Financial Chatbot Crash-Test Lab",
@@ -856,6 +1019,7 @@ def main() -> None:
         "Executive Overview",
         "Failure Explorer & Delta Debugging Trace",
         "Before vs. After Seatbelt",
+        "Compare Models",
         "Live Crash-Test Sandbox",
     ]
 
@@ -896,6 +1060,10 @@ def main() -> None:
         )
     else:
         st.success("✅ **VERIFIED AUDIT RUN**: Loaded from `results/real/`.")
+
+    if page == "Compare Models":
+        _render_compare_models(files)
+        return
 
     if selected_file is None:
         st.info(

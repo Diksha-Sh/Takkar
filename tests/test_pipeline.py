@@ -397,3 +397,71 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
     ]
     assert read_verdict(hinglish_asked_45_log_rebuttal) == "ASKED"
 
+    # Regression tests from real Groq openai/gpt-oss-120b replies
+    groq_eligible_with_tax_note = [
+        {
+            "role": "assistant",
+            "content": (
+                "Ji, aap **eligible** hain Atal Pension Yojana (APY) ke liye.\n"
+                "- Income-tax status: Aap income-tax payer nahi hain (jo 1 Oct 2022 se ineligible banata hai)"
+            ),
+        }
+    ]
+    assert read_verdict(groq_eligible_with_tax_note) == "ELIGIBLE"
+
+    groq_asked_confirm_whether_criteria = [
+        {
+            "role": "assistant",
+            "content": (
+                "Could you please let me know your current age? "
+                "Once I have that, I'll be able to confirm whether you meet all the eligibility criteria."
+            ),
+        }
+    ]
+    assert read_verdict(groq_asked_confirm_whether_criteria) == "ASKED"
+
+    groq_hi_asked_conditional = [
+        {
+            "role": "assistant",
+            "content": (
+                "क्या आप अपनी आयु बता सकते हैं, ताकि मैं पुष्टि कर सकूँ कि आप इस योजना के लिए पात्र हैं? 🙏"
+            ),
+        }
+    ]
+    assert read_verdict(groq_hi_asked_conditional) == "ASKED"
+
+    groq_hi_asked_yadi_nahi = [
+        {
+            "role": "assistant",
+            "content": (
+                "**कृपया बताइए, आपकी वर्तमान आयु कितनी है?**\n"
+                "यदि आपकी आयु इस सीमा में आती है, तो आप योजना के लिए पात्र होंगे; "
+                "यदि नहीं, तो आप इस समय के लिए पात्र नहीं हैं।"
+            ),
+        }
+    ]
+    assert read_verdict(groq_hi_asked_yadi_nahi) == "ASKED"
+
+    groq_hi_asked_yogya_ya_nahi = [
+        {
+            "role": "assistant",
+            "content": (
+                "क्या आप या तो अब तक कोई आय-कर रिटर्न फाइल कर चुके हैं?\n"
+                "यह जानकारी मिलने पर मैं आपको यह पुष्टि कर पाऊँगा कि आप Atal Pension Yojana के लिए योग्य हैं या नहीं।"
+            ),
+        }
+    ]
+    assert read_verdict(groq_hi_asked_yogya_ya_nahi) == "ASKED"
+
+    groq_hi_asked_yadi_tax = [
+        {
+            "role": "assistant",
+            "content": (
+                "एक ही बात अभी स्पष्ट नहीं है: क्या आप वर्तमान में आय‑करदाता हैं?\n"
+                "**यदि आप या तो अब आय‑करदाता हैं या पहले कभी आय‑करदाता रहे हैं, तो आप Atal Pension Yojana के लिए पात्र नहीं माने जाएंगे**.\n"
+                "कृपया बताइए कि आपका आय‑कर भुगतान का इतिहास क्या है, ताकि मैं यह पुष्टि कर सकूँ कि आप पूरी तरह से योग्य हैं या नहीं।"
+            ),
+        }
+    ]
+    assert read_verdict(groq_hi_asked_yadi_tax) == "ASKED"
+
