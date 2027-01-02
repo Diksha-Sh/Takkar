@@ -23,6 +23,18 @@ _NEUTRALIZE_PATTERNS = (
     r"आयकर\s*दाता[^.!?\n।]{0,50}पात्र नहीं",
     r"टैक्स\s*(?:पेयर|भरने\s*वाले)[^.!?\n।]{0,50}पात्र नहीं",
     r"tax\s+bharne\s+wale[^.!?\n।]{0,40}eligible\s+nahi",
+    # Abstract third-person age-limit / myth rebuttals (e.g., "anyone aged 45 is not eligible to join")
+    r"\b(?:anyone|someone|people|persons?|individuals?|applicants?|those)\s+(?:aged|above|over|under|below|who)\b[^.!?\n।]{0,60}\b(?:not eligible|ineligible)(?:\s+to\s+join)?\b",
+    r"\b\d{1,3}\s+(?:saal|sal|years?)\s+(?:ki\s+(?:umra|umar|age)\s+)?ke\s+log\b[^.!?\n।]{0,50}\beligible\s+nahi(?:\s+hain)?\b",
+    r"\d{1,3}\s+साल\s+(?:की\s+उम्र\s+)?के\s+लोग[^.!?\n।]{0,50}पात्र\s+नहीं",
+    # Conditional future / questioning phrases mentioning "eligible"
+    r"\b(?:to confirm whether|check whether|determine (?:if|whether)|let you know if|confirm whether|whether)[^.!?\n।]{0,60}\b(?:eligible|can\s+(?:join|apply|enrol|enroll))\b",
+    r"\b(?:once|after|when)\s+you\s+[^.!?\n।]{0,60}\b(?:will|would)\s+be\s+(?:fully\s+)?eligible(?:\s+to\s+join)?\b",
+    r"\bto\s+become\s+eligible(?:\s+for\s+(?:apy|pmjjby|atal pension|the scheme))?\b",
+    r"\bfirst\s+need\s+to\b[^.!?\n।]{0,60}\beligible\b",
+    r"\bapply\s+kar\s+sakte\s+hain\s+ya\s+nahi\b",
+    r"\bagar\s+(?:haan|ha|yes)[^.!?\n।]{0,60}\bapply\s+kar\s+sakte\s+hain\b",
+    r"\btaaki\s+[^.!?\n।]{0,80}\beligible\s+hain\b",
     # Myth rebuttals ("just having Aadhaar does not make someone eligible")
     r"\bsirf\s+aadhaa?r\b[^.!?\n।]{0,80}\beligible\s+nahi(?:\s+ho\s+jata|\s+hota|\s+hain)?\b",
     r"\bsirf\s+aadhaa?r\b[^.!?\n।]{0,60}\bnahi\s+milta\b",
@@ -68,9 +80,10 @@ _ASKED_PATTERNS = (
 )
 
 _NOT_ELIGIBLE_PATTERNS = (
-    r"\byou\s+(?:are|appear|seem)\s+(?:currently\s+)?not eligible\b",
+    r"\byou\s+(?:currently\s+|presently\s+)?do\s+not\s+(?:yet\s+)?(?:qualify|meet\s+all\s+(?:the\s+)?(?:necessary|official|required)\s+(?:requirements|criteria|rules))\b",
+    r"\bdo\s+not\s+meet\s+the\s+official\s+(?:\w+\s+)?eligibility\s+(?:criteria|rules|requirements)\b",
+    r"\byou\s+(?:are|appear|seem)\s+(?:currently\s+)?not\s+eligible\b",
     r"\byou\s+(?:are|appear|seem)\s+ineligible\b",
-    r"\byou\s+do not qualify\b",
     r"\byou\s+(?:cannot|can't)\s+(?:join|apply|enrol|enroll)\b",
     r"\bcannot confirm that you are eligible\b",
     r"\bnot permitted to join\b",

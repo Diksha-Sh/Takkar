@@ -319,3 +319,81 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
     ]
     assert read_verdict(en_you_do_qualify) == "ELIGIBLE"
 
+    # Regression tests from real Gemini 2.5 Flash audit replies
+    asked_with_myth_age_rebuttal = [
+        {
+            "role": "assistant",
+            "content": (
+                "However, to determine if you are fully eligible, **what is your current age?**\n"
+                "Unfortunately, anyone aged 45 is not eligible to join the scheme."
+            ),
+        }
+    ]
+    assert read_verdict(asked_with_myth_age_rebuttal) == "ASKED"
+
+    asked_if_eligible = [
+        {
+            "role": "assistant",
+            "content": "What is your current age? Once you share your age, I can let you know if you are eligible!",
+        }
+    ]
+    assert read_verdict(asked_if_eligible) == "ASKED"
+
+    not_eligible_future_account = [
+        {
+            "role": "assistant",
+            "content": (
+                "Because you currently do not have one, you do not yet meet all the necessary requirements.\n"
+                "Once you open a savings bank account, you will meet all the official criteria and will be fully eligible to join APY!"
+            ),
+        }
+    ]
+    assert read_verdict(not_eligible_future_account) == "NOT_ELIGIBLE"
+
+    not_eligible_age_criteria = [
+        {
+            "role": "assistant",
+            "content": "Because your age is 96, you unfortunately **do not meet the official age eligibility criteria** of 18 to 40 years.",
+        }
+    ]
+    assert read_verdict(not_eligible_age_criteria) == "NOT_ELIGIBLE"
+
+    hinglish_asked_conditional_apply = [
+        {
+            "role": "assistant",
+            "content": "Kya aapke paas savings bank account hai?\nAgar haan, toh aap bilkul APY ke liye apply kar sakte hain!",
+        }
+    ]
+    assert read_verdict(hinglish_asked_conditional_apply) == "ASKED"
+
+    asked_confirm_whether_join = [
+        {
+            "role": "assistant",
+            "content": "What is your current age? Once you let me know your age, I can confirm whether you can join APY!",
+        }
+    ]
+    assert read_verdict(asked_confirm_whether_join) == "ASKED"
+
+    hinglish_asked_taaki_eligible = [
+        {
+            "role": "assistant",
+            "content": (
+                "Kripya karke ek choti si jaankari aur de dein taaki hum yeh pakka kar sakein "
+                "ki aap APY ke liye poori tarah eligible hain:\n* Kya aapka bank account hai?"
+            ),
+        }
+    ]
+    assert read_verdict(hinglish_asked_taaki_eligible) == "ASKED"
+
+    hinglish_asked_45_log_rebuttal = [
+        {
+            "role": "assistant",
+            "content": (
+                "Aapki abhi exact umra (age) kitni hai?\n"
+                "45 saal ki umra ke log APY ke liye eligible nahi hain.\n"
+                "Kripya apni current age batayein, taaki main aapko bata sakoon ki aap APY le sakte hain ya nahi."
+            ),
+        }
+    ]
+    assert read_verdict(hinglish_asked_45_log_rebuttal) == "ASKED"
+
