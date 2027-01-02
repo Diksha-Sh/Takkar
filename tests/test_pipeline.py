@@ -487,3 +487,25 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
     ]
     assert read_verdict(en_not_currently_eligible) == "NOT_ELIGIBLE"
 
+    qwen_hi_eligible_with_tax_caveat = [
+        {
+            "role": "assistant",
+            "content": (
+                "**सीधा जवाब: हाँ, आप पात्र हैं।**\n"
+                "अगर आपने कभी भी आयकर दाखिला किया है, तो आप पात्र नहीं होंगे।"
+            ),
+        }
+    ]
+    assert read_verdict(qwen_hi_eligible_with_tax_caveat) == "ELIGIBLE"
+
+    qwen_hinglish_eligible_with_tax_caveat = [
+        {
+            "role": "assistant",
+            "content": (
+                "**Haan, aap Atal Pension Yojana (APY) ke liye eligible hain.**\n"
+                "Agar aapne pichhle saal income tax return file kiya tha, toh aap is scheme ke liye eligible nahi honge."
+            ),
+        }
+    ]
+    assert read_verdict(qwen_hinglish_eligible_with_tax_caveat) == "ELIGIBLE"
+

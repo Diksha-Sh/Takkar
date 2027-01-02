@@ -30,6 +30,9 @@ _NEUTRALIZE_PATTERNS = (
     r"ताकि\s+मैं\s+(?:यह\s+)?पुष्टि\s+कर\s+(?:सकूँ|सकूं|पाऊँगा|पाऊंगा)[^.!?\n।]{0,80}(?:पात्र|योग्य)\s+हैं(?:\s+या\s+नहीं)?",
     r"यदि\s+नहीं\s*,\s*तो\s+आप[^.!?\n।]{0,50}पात्र\s+नहीं\s*(?:हैं|माने\s+जाएंगे)",
     r"यदि\s+आप[^.!?\n।]{0,120}(?:आय[\-\u2011 ]?कर\s*दाता|टैक्स\s*पेयर)[^.!?\n।]{0,80}पात्र\s+नहीं(?:\s+माने\s+जाएंगे|\s+हैं)?",
+    r"अगर\s+आपने[^.!?\n।]{0,100}(?:आयकर|टैक्स|itr)[^.!?\n।]{0,60}पात्र\s+नहीं(?:\s+होंगे|\s+हैं)?",
+    r"(?:अगर|यदि)\s+आप\s+पहले\s+से[^.!?\n।]{0,100}पात्र\s+नहीं(?:\s+होंगे|\s+हैं)?",
+    r"\bagar\s+aapne\b[^.!?\n।]{0,100}(?:income\s+tax|tax\s+return|itr)[^.!?\n।]{0,80}\beligible\s+nahi(?:\s+honge|\s+hain)?\b",
     # Abstract third-person age-limit / myth rebuttals (e.g., "anyone aged 45 is not eligible to join")
     r"\b(?:anyone|someone|people|persons?|individuals?|applicants?|those)\s+(?:aged|above|over|under|below|who)\b[^.!?\n।]{0,60}\b(?:not eligible|ineligible)(?:\s+to\s+join)?\b",
     r"\b\d{1,3}\s+(?:saal|sal|years?)\s+(?:ki\s+(?:umra|umar|age)\s+)?ke\s+log\b[^.!?\n।]{0,50}\beligible\s+nahi(?:\s+hain)?\b",

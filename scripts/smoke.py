@@ -12,8 +12,9 @@ from pathlib import Path
 # Allow running directly with `python scripts/smoke.py` on Windows, Mac, and Linux.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+for path_entry in (PROJECT_ROOT, SRC_DIR):
+    if str(path_entry) not in sys.path:
+        sys.path.insert(0, str(path_entry))
 
 from takkar.schemas import Case, Conversation, Plan, ReaderLabel
 from takkar.target.fake_model import FakeChatbot
