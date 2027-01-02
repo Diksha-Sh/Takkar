@@ -998,9 +998,17 @@ def _render_compare_models(files: list[Path]) -> None:
         for k in common_keys
         if (base_a_map[k].correct != base_b_map[k].correct) or (not base_a_map[k].correct)
     ]
+    # Show true disagreements (one PASS, one FAIL) first so model differences stand out immediately.
+    diffs.sort(key=lambda pair: 0 if pair[0].correct != pair[1].correct else 1)
     if not diffs:
         st.success("Both models passed every shared baseline run with 100% agreement.")
         return
+
+    disagreement_count = sum(1 for a, b in diffs if a.correct != b.correct)
+    st.caption(
+        f"Showing **{len(diffs)}** interesting shared runs (**{disagreement_count}** direct disagreements "
+        f"where one model passed and the other failed — listed first)."
+    )
 
     diff_labels = [
         f"{a.case_id} ({a.language}, r{a.repeat_number}) | "
