@@ -725,7 +725,7 @@ def _render_live_sandbox() -> None:
     has_gemini_key = bool(gemini_key)
     has_groq_key = bool(groq_key)
     configured_gemini_model = _get_secret("TARGET_MODEL_NAME") or "gemini-2.5-flash"
-    configured_groq_model = "openai/gpt-oss-120b"
+    configured_groq_model = "qwen/qwen3.8-27b"
 
     model_mode = st.radio(
         "Target Chatbot Backend",

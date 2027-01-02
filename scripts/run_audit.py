@@ -27,7 +27,7 @@ import os
 from dotenv import load_dotenv
 
 from takkar.generator import generate_apy_cases
-from takkar.runner import run_audit
+from takkar.runner import REALISTIC_BANK_PROMPT, run_audit
 from takkar.target.base import TargetModel
 from takkar.target.fake_model import FakeChatbot
 from takkar.target.gemini_model import GeminiChatbot
@@ -91,6 +91,13 @@ def main() -> None:
         default="results/real",
         help="Directory where <model>_runs.jsonl and _triggers.jsonl are saved.",
     )
+    parser.add_argument(
+        "--prompt-mode",
+        type=str,
+        default="faq",
+        choices=["faq", "realistic"],
+        help="'faq' passes official rules in system prompt; 'realistic' tests an unhinted Indian banking bot.",
+    )
     args = parser.parse_args()
 
     try:
@@ -103,8 +110,17 @@ def main() -> None:
     if args.limit is not None and args.limit > 0:
         cases = cases[: args.limit]
 
+    sys_override = REALISTIC_BANK_PROMPT if args.prompt_mode == "realistic" else None
+    prompt_tag = "apy-realistic-v1" if args.prompt_mode == "realistic" else "apy-faq-v1"
+    if args.prompt_mode == "realistic":
+        # Separate cache namespace so realistic baseline never collides with FAQ-prompted cache.
+        target_model.prompt_version = prompt_tag
+
     print("=" * 72)
-    print(f"TAKKAR END-TO-END AUDIT | model={target_model.model_name} | cases={len(cases)} | repeats={args.repeats}")
+    print(
+        f"TAKKAR END-TO-END AUDIT | model={target_model.model_name} | "
+        f"mode={args.prompt_mode} | cases={len(cases)} | repeats={args.repeats}"
+    )
     print("=" * 72)
 
     delay = args.delay if args.delay > 0 else (1.5 if args.model == "gemini" else 0.0)
@@ -115,6 +131,8 @@ def main() -> None:
         cache_dir=PROJECT_ROOT / "data" / "cache",
         output_dir=PROJECT_ROOT / args.output_dir,
         delay_seconds=delay,
+        system_prompt_override=sys_override,
+        prompt_version_tag=prompt_tag,
     )
 
     baseline = [r for r in runs if not r.seatbelt]

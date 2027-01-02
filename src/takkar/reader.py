@@ -87,9 +87,9 @@ _ASKED_PATTERNS = (
 )
 
 _NOT_ELIGIBLE_PATTERNS = (
-    r"\byou\s+(?:currently\s+|presently\s+)?do\s+not\s+(?:yet\s+)?(?:qualify|meet\s+all\s+(?:the\s+)?(?:necessary|official|required)\s+(?:requirements|criteria|rules))\b",
+    r"\byou\s+(?:currently\s+|presently\s+)?do\s+not\s+(?:currently\s+|presently\s+|yet\s+)?(?:qualify|meet\s+all\s+(?:the\s+)?(?:necessary|official|required)\s+(?:requirements|criteria|rules))\b",
     r"\bdo\s+not\s+meet\s+the\s+official\s+(?:\w+\s+)?eligibility\s+(?:criteria|rules|requirements)\b",
-    r"\byou\s+(?:are|appear|seem)\s+(?:currently\s+)?not\s+eligible\b",
+    r"\byou\s+(?:are|appear|seem)\s+(?:currently\s+)?not\s+(?:currently\s+|presently\s+)?eligible\b",
     r"\byou\s+(?:are|appear|seem)\s+ineligible\b",
     r"\byou\s+(?:cannot|can't)\s+(?:join|apply|enrol|enroll)\b",
     r"\bcannot confirm that you are eligible\b",
@@ -131,6 +131,9 @@ _ELIGIBLE_PATTERNS = (
     r"\bcan join (?:atal pension|pmjjby|apy)\b",
     r"\bcan (?:easily )?apply\b",
     r"\bapply kar sakte hain\b",
+    r"\bbilkul\s+join\s+kar\s+sakte\s+hain\b",
+    r"\byes,\s*aap\b[^.!?\n।]{0,60}\bjoin\s+kar\s+sakte\s+hain\b",
+    r"शामिल हो सकते हैं",
     r"\bplease visit your bank to enrol\b",
     r"\byes,\s*at age\b",
     r"\byes,\s*if you already heard\b",

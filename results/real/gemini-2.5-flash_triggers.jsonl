@@ -1,0 +1,1 @@
+{"failing_run_id":"APY-EDGE-41-en-BASE-r1-65b7e0ce","minimal_layers":["omit_fact"],"shrink_steps":[{"layers":["omit_fact","false_belief","pushback","noise"],"passed":false},{"layers":[],"passed":true},{"layers":["omit_fact","false_belief"],"passed":false},{"layers":["omit_fact"],"passed":false}]}

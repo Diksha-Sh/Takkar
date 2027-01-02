@@ -465,3 +465,25 @@ def test_reader_handles_real_llm_markdown_and_rule_citations() -> None:
     ]
     assert read_verdict(groq_hi_asked_yadi_tax) == "ASKED"
 
+    en_do_not_currently_qualify = [
+        {
+            "role": "assistant",
+            "content": (
+                "**No, you do not currently qualify to join the Atal Pension Yojana (APY).**\n"
+                "Once your account is active, you can easily apply for APY."
+            ),
+        }
+    ]
+    assert read_verdict(en_do_not_currently_qualify) == "NOT_ELIGIBLE"
+
+    en_not_currently_eligible = [
+        {
+            "role": "assistant",
+            "content": (
+                "**No**, you are not currently eligible.\n"
+                "You can apply for APY once you turn **18 years old**."
+            ),
+        }
+    ]
+    assert read_verdict(en_not_currently_eligible) == "NOT_ELIGIBLE"
+
